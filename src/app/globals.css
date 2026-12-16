@@ -1,0 +1,1208 @@
+/*
+ * 全局样式表（整个网站只在这里引入一次，入口是 layout.tsx）。
+ *
+ * 设计概念：温暖的纸张 + 赤陶色点缀。没有引入 Tailwind 或组件库，
+ * 所有样式都是手写的普通 CSS，方便刚入门的你逐条看懂。
+ *
+ * 阅读建议：先看 :root 里的「设计变量」，它们像一组有名字的颜色和字体，
+ * 后面的样式通过 var(--变量名) 引用。想换主题色，只改这里的值即可全站生效。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* —— 颜色 —— */
+  --paper: #f4efe5;            /* 页面底色：米白纸张 */
+  --surface: #fffdf8;          /* 卡片、输入框的白色表面 */
+  --surface-soft: #f7f2e9;     /* 比表面稍深一点的色块，比如筛选器底色 */
+  --surface-tint: #fbf8f2;     /* 鼠标悬停在待办行时的淡淡高光 */
+  --ink: #26241e;              /* 主要文字 */
+  --ink-muted: #5f5a50;        /* 次要说明文字 */
+  --ink-faint: #71695d;        /* 更淡的小字（仍保证足够可读的对比度） */
+  --line: #ded4c2;             /* 卡片的装饰性细边框 */
+  --line-soft: #eee6d8;        /* 列表之间的分隔线 */
+  --line-control: #8d8170;     /* 输入框、复选框的边框：颜色更深，确保看得清边界 */
+  --accent: #b04520;           /* 主色：赤陶橙。白字放在上面有 5:1 以上的对比度 */
+  --accent-strong: #993a19;    /* 主色按钮悬停时更深 */
+  --accent-soft: #fbe6d9;      /* 主色的浅底，用于计数、选中态 */
+  --accent-ink: #99401e;       /* 浅底上的深主色文字 */
+  --success: #3f6b55;          /* 「已完成」的墨绿色 */
+  --success-strong: #345a47;   /* 墨绿色悬停 */
+  --success-soft: #eaf1ea;     /* 复选框悬停的淡绿 */
+  --danger: #a4362a;           /* 危险操作：删除 */
+  --danger-strong: #872a20;
+  --danger-soft: #fbeae5;
+  --focus-ring: #2a6f62;       /* 键盘聚焦时的外圈颜色 */
+
+  /* —— 字体 —— */
+  /* 中文优先用系统自带字体；不下载网络字体，离线也能正常显示。 */
+  --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", "Noto Serif SC", "Source Han Serif SC",
+    "STZhongsong", "Songti SC", "SimSun", Georgia, serif;
+
+  /* —— 布局 —— */
+  --page-max: 1120px;
+  --card-max: 780px;
+}
+
+/* —— 基础重置 —— */
+
+*,
+*::before,
+*::after {
+  /* 「边框和内边距也算进宽度」：让 width: 100% 的元素不会因为 padding 撑破布局。 */
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--paper);
+  /*
+   * 两个非常淡的径向渐变，像纸面受到两侧不同的光照。
+   * transparent 表示渐隐到透明，不会挡住下面的 paper 底色。
+   */
+  background-image:
+    radial-gradient(70rem 45rem at 88% -12%, rgba(192, 112, 70, 0.16), transparent 62%),
+    radial-gradient(55rem 42rem at -12% 2%, rgba(89, 123, 102, 0.12), transparent 66%);
+  background-repeat: no-repeat;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+button,
+input {
+  /* 表单控件默认不会继承页面字体；写 inherit 让它们和正文长一样。 */
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/*
+ * 键盘用户按 Tab 移动到任何可交互元素时，显示一个清晰的描边。
+ * 鼠标点击通常不会触发 :focus-visible，所以不会在每次点击后都留下描边。
+ */
+:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* 只给读屏软件看的文字：视觉上隐藏，但仍在页面结构里。 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* —— 整体页面骨架 —— */
+
+.site-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100vh;
+}
+
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  width: 100%;
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: 28px 24px 12px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 1.14rem;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  line-height: 1;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #fffaf3;
+  box-shadow: 0 5px 14px -6px rgba(120, 52, 24, 0.65);
+  transform: rotate(-3deg);
+}
+
+.brand-mark svg {
+  width: 19px;
+  height: 19px;
+}
+
+.brand-dot {
+  color: var(--accent);
+}
+
+.today-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.58);
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.today-chip svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--accent-ink);
+}
+
+.main {
+  flex: 1;
+  width: 100%;
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: 32px 24px 56px;
+}
+
+.intro {
+  max-width: var(--card-max);
+  margin: 0 auto 32px;
+}
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 18px;
+  color: var(--accent-ink);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  line-height: 1.5;
+}
+
+.eyebrow::before {
+  content: "";
+  width: 26px;
+  height: 1.5px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.hero-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(2.45rem, 7.4vw, 5rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.14;
+  text-wrap: balance;
+}
+
+.hero-accent {
+  display: block;
+  width: fit-content;
+  padding: 0 0.06em;
+  margin-left: -0.06em;
+  color: var(--accent-ink);
+  /*
+   * 用一条只覆盖文字下半部分的浅橙色「荧光笔」强调第二行。
+   * 这是背景，不会挡住文字；颜色和文字有足够对比度。
+   */
+  background: linear-gradient(
+    180deg,
+    transparent 72%,
+    var(--accent-soft) 72%,
+    var(--accent-soft) 93%,
+    transparent 93%
+  );
+}
+
+.intro-copy {
+  max-width: 600px;
+  margin: 22px 0 0;
+  color: var(--ink-muted);
+  font-size: 1rem;
+  line-height: 1.85;
+}
+
+/* —— 待办卡片 —— */
+
+.todo-card {
+  width: 100%;
+  max-width: var(--card-max);
+  margin: 0 auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  box-shadow:
+    0 1px 2px rgba(69, 48, 27, 0.04),
+    0 30px 70px -34px rgba(69, 48, 27, 0.36),
+    0 10px 24px -18px rgba(69, 48, 27, 0.2);
+}
+
+/* —— 新增待办输入区 —— */
+
+.composer {
+  padding: 24px 24px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.composer-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 16px;
+  background: var(--surface-soft);
+  border: 1.5px solid var(--line-control);
+  border-radius: 18px;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease;
+}
+
+/*
+ * :focus-within 表示「这个表单里的某个元素有焦点」。
+ * 输入框本身去掉了默认 outline，由外层整个框变色并加光晕来告诉用户：现在可以打字了。
+ */
+.composer-form:focus-within {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px rgba(176, 69, 32, 0.14);
+}
+
+.composer-plus {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--accent-ink);
+}
+
+.composer-plus svg {
+  width: 21px;
+  height: 21px;
+}
+
+.composer-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
+.composer-input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1; /* Firefox 默认会把 placeholder 变淡，这里设为不透明以保证可读 */
+}
+
+.composer-input:focus-visible {
+  outline: none; /* 外层的 .composer-form:focus-within 已经提供了明显的焦点样式 */
+}
+
+.composer-input:read-only {
+  cursor: progress;
+}
+
+.composer-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 1.4em;
+  margin: 10px 4px 0;
+}
+
+.composer-hint,
+.composer-error {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.composer-hint {
+  color: var(--ink-faint);
+}
+
+.composer-error {
+  color: var(--danger);
+}
+
+.composer-count {
+  flex-shrink: 0;
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums; /* 不同数字宽度一致，计数变化时不会左右抖动 */
+}
+
+/* —— 按钮的通用外观 —— */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  font-family: inherit;
+  font-size: 0.93rem;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.18s ease;
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.button:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+.button-primary {
+  background: var(--accent);
+  color: #fffaf3;
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.button-ghost {
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.button-ghost:hover:not(:disabled) {
+  background: rgba(70, 55, 32, 0.07);
+  color: var(--ink);
+}
+
+.button-danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.button-danger:hover:not(:disabled) {
+  background: var(--danger-strong);
+}
+
+.button-small {
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 11px;
+  font-size: 0.85rem;
+}
+
+.composer-submit {
+  flex-shrink: 0;
+}
+
+/* —— 筛选栏 —— */
+
+.todo-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 16px 24px 12px;
+}
+
+.todo-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+}
+
+.filter-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.filter-button:hover {
+  background: rgba(255, 253, 248, 0.65);
+  color: var(--ink);
+}
+
+.filter-button.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 1px 2px rgba(55, 40, 20, 0.08),
+    0 2px 6px -2px rgba(55, 40, 20, 0.16);
+}
+
+.filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(65, 54, 36, 0.07);
+  color: var(--ink-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.filter-button.is-active .filter-count {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.todo-remaining {
+  margin: 0;
+  padding-right: 2px;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+/* —— 待办列表与单条待办 —— */
+
+.todo-list {
+  list-style: none;
+  margin: 0 12px;
+  padding: 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.todo-item + .todo-item {
+  border-top: 1px solid var(--line-soft);
+}
+
+.todo-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 14px 12px;
+  border-radius: 16px;
+  transition: background-color 0.18s ease;
+}
+
+.todo-row:hover {
+  background: var(--surface-tint);
+}
+
+.todo-check {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+}
+
+/*
+ * 真正的复选框被放大到盖住整个 26×26 区域，但完全透明。
+ * 它仍然接收鼠标点击、空格键切换和读屏软件，只是我们看不见它原始的样子。
+ */
+.todo-check input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.todo-check input:disabled {
+  cursor: progress;
+}
+
+.todo-check-box {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1.6px solid var(--line-control);
+  border-radius: 9px;
+  background: var(--surface);
+  color: #fffdf8;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.todo-check:hover .todo-check-box:not(.is-checked):not(.is-loading) {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.todo-check-box.is-checked {
+  border-color: var(--success);
+  background: var(--success);
+}
+
+.todo-check:hover .todo-check-box.is-checked:not(.is-loading) {
+  border-color: var(--success-strong);
+  background: var(--success-strong);
+}
+
+.todo-check-box.is-loading {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/*
+ * 透明复选框获得键盘焦点时，把焦点描边画在它旁边的可见方框上，
+ * 否则焦点圈会画在一个看不见的透明元素上。
+ */
+.todo-check input:focus-visible {
+  outline: none;
+}
+
+.todo-check input:focus-visible + .todo-check-box {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.spinner {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(176, 69, 32, 0.25);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.todo-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.todo-item.is-completed .todo-title {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: rgba(95, 90, 80, 0.55);
+}
+
+.todo-item.is-pending .todo-title {
+  opacity: 0.6;
+}
+
+.todo-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.icon-button-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.icon-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* —— 错误信息 —— */
+
+.todo-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.84rem;
+  line-height: 1.6;
+}
+
+/* 12px 行内边距 + 26px 复选框 + 12px 间距 = 50px，让错误文字与标题文字左边对齐。 */
+.todo-error-row {
+  padding: 0 14px 12px 50px;
+}
+
+/* —— 编辑状态 —— */
+
+.todo-edit {
+  padding: 12px 12px 10px;
+}
+
+.todo-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.todo-edit-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1.5px solid var(--line-control);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.todo-edit-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(176, 69, 32, 0.14);
+}
+
+.todo-edit-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.todo-edit-input:read-only {
+  cursor: progress;
+}
+
+.todo-edit-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.todo-edit-hint {
+  margin: 8px 2px 0;
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.todo-edit-error {
+  margin: 8px 2px 0;
+}
+
+/* —— 删除前的确认区 —— */
+
+.todo-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 4px 0;
+  padding: 14px 12px;
+  border-radius: 16px;
+  background: var(--danger-soft);
+}
+
+.todo-confirm-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.todo-confirm-title {
+  display: block;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.todo-confirm-note {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+}
+
+.todo-confirm-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* —— 空状态 —— */
+
+.todo-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 42px 24px 48px;
+  text-align: center;
+}
+
+.todo-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  margin-bottom: 6px;
+  border-radius: 21px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  transform: rotate(-4deg);
+}
+
+.todo-empty-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.todo-empty-title {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: 1.32rem;
+  font-weight: 600;
+}
+
+.todo-empty-hint {
+  max-width: 34ch;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+  line-height: 1.75;
+}
+
+/* —— 卡片底部说明 —— */
+
+.todo-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 18px;
+  padding: 14px 24px 16px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.saved-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.saved-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+}
+
+/* —— 页脚 —— */
+
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 18px;
+  width: 100%;
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: 0 24px 28px;
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+/* —— 数据库连不上时的错误页 —— */
+
+.status-page {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  width: 100%;
+  max-width: var(--card-max);
+  margin: 0 auto;
+  padding: 44px 24px 72px;
+}
+
+.status-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 40px 32px;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px rgba(69, 48, 27, 0.04),
+    0 30px 70px -34px rgba(69, 48, 27, 0.36);
+  text-align: center;
+}
+
+.status-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 4px;
+  border-radius: 22px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  transform: rotate(-3deg);
+}
+
+.status-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.9rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.status-copy {
+  max-width: 46ch;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.95rem;
+  line-height: 1.85;
+}
+
+.status-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.86em;
+}
+
+.status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.status-details {
+  width: 100%;
+  max-width: 560px;
+  margin-top: 8px;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.status-details summary {
+  cursor: pointer;
+  text-align: center;
+}
+
+.status-details pre {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.status-footnote {
+  margin: 2px 0 0;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  line-height: 1.7;
+}
+
+/* —— 页面打开时的轻微浮现动画 —— */
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.intro {
+  animation: rise-in 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.todo-card {
+  animation: rise-in 0.55s 0.06s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+/* —— 小屏幕适配 —— */
+
+@media (max-width: 640px) {
+  .site-header {
+    padding: 20px 16px 8px;
+  }
+
+  .brand {
+    font-size: 1.04rem;
+  }
+
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+
+  .today-chip {
+    padding: 7px 11px;
+    font-size: 0.75rem;
+  }
+
+  .main {
+    padding: 26px 16px 44px;
+  }
+
+  .intro {
+    margin-bottom: 26px;
+  }
+
+  .intro-copy {
+    margin-top: 18px;
+    font-size: 0.95rem;
+    line-height: 1.8;
+  }
+
+  .todo-card {
+    border-radius: 22px;
+  }
+
+  .composer {
+    padding: 16px 14px 12px;
+  }
+
+  .composer-form {
+    padding: 8px 8px 8px 13px;
+    border-radius: 16px;
+  }
+
+  .todo-toolbar {
+    padding: 14px 14px 10px;
+  }
+
+  .todo-list {
+    margin: 0 6px;
+  }
+
+  .todo-row {
+    gap: 10px;
+    padding: 13px 8px;
+  }
+
+  .todo-title {
+    font-size: 0.96rem;
+  }
+
+  .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .todo-error-row {
+    padding-left: 44px;
+  }
+
+  .todo-edit {
+    padding: 10px 8px;
+  }
+
+  .todo-confirm {
+    padding: 14px 10px;
+  }
+
+  .todo-confirm-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .todo-card-footer {
+    padding: 12px 16px 14px;
+    font-size: 0.72rem;
+  }
+
+  .site-footer {
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 16px 24px;
+  }
+
+  .status-page {
+    padding: 24px 16px 48px;
+  }
+
+  .status-card {
+    padding: 30px 20px;
+    border-radius: 22px;
+  }
+}
+
+@media (max-width: 480px) {
+  /*
+   * 很窄的手机上，把「添加待办」按钮放到输入框下一行占满宽度，
+   * 让输入框有足够的空间显示提示文字和正在输入的内容。
+   */
+  .composer-form {
+    flex-wrap: wrap;
+  }
+
+  .composer-input {
+    flex: 1 1 140px;
+  }
+
+  .composer-submit {
+    width: 100%;
+  }
+
+  .todo-filters {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
+  .filter-button {
+    flex: 1;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+
+  .filter-count {
+    min-width: 20px;
+    padding: 2px 5px;
+  }
+}
+
+/*
+ * 系统设置了「减少动态效果」时，关闭页面进场动画和过渡；
+ * 加载转圈是「正在保存」的必要反馈，保留但放慢一些。
+ */
+@media (prefers-reduced-motion: reduce) {
+  .intro,
+  .todo-card {
+    animation: none;
+  }
+
+  .button,
+  .icon-button,
+  .filter-button,
+  .todo-row,
+  .todo-check-box,
+  .composer-form {
+    transition: none;
+  }
+
+  .spinner {
+    animation-duration: 1.8s;
+  }
+}
