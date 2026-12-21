@@ -79,6 +79,7 @@ npm run dev
 | `PGADMIN_USER` / `PGADMIN_DATABASE` | 仅 `db:setup` 使用，默认 `postgres` / `postgres`。 |
 | `PGPASSWORD` | 可选的 PostgreSQL 管理员密码，设置后 `db:setup` 不再交互询问。注意它是管理员密码，不是 `DATABASE_URL` 里的应用密码。 |
 | `TODO_DB_USER` / `TODO_DB_NAME` | 可选，自定义要创建的应用账号和数据库名，默认都是 `todo_app`。 |
+| `COOKIE_SECURE` | 可选，设为 `true` 时给会话 Cookie 加 `Secure` 标志（公网 HTTPS 部署必须开启；本机 HTTP 练习默认关闭）。 |
 
 不要把 `.env.local` 或真实密码发给别人，也不要提交到 Git。
 
@@ -104,7 +105,11 @@ npm run dev
 
 | 方法 | 地址 | 请求体 | 成功响应 |
 | --- | --- | --- | --- |
-| GET | `/api/todos`（支持 `?filter=&priority=&category=&q=`） | — | `200 { "todos": Todo[] }` |
+| POST | `/api/auth/register` | `{ "username", "password" }` | `201 { "user": AuthUser }` + `Set-Cookie`（重名 `409`） |
+| POST | `/api/auth/login` | `{ "username", "password" }` | `200 { "user": AuthUser }` + `Set-Cookie`（失败 `401`） |
+| POST | `/api/auth/logout` | — | `204`，销毁服务端会话并清除 Cookie |
+| GET | `/api/auth/me` | — | `200 { "user": AuthUser }`（未登录 `401`） |
+| GET | `/api/todos`（支持 `?filter=&priority=&category=&q=`） | — | `200 { "todos": Todo[] }`（需登录） |
 | POST | `/api/todos` | `{ "title", "priority"?, "dueDate"?, "categoryId"? }` | `201 { "todo": Todo }` |
 | PATCH | `/api/todos/:id` | `{ "title"?, "completed"?, "priority"?, "dueDate"?, "categoryId"? }`（至少一个） | `200 { "todo": Todo }` |
 | DELETE | `/api/todos/:id` | — | `204`，无正文 |
@@ -190,6 +195,6 @@ docs/                         学习文档总目录与各专题指南（入口�
 
 ## 范围说明
 
-这是一个**单人、本机、学习用**的应用：没有登录、用户隔离、权限控制、截止日期、拖拽排序、分页或多人实时同步。接口只做了最基本的校验，没有限流。请不要把它直接暴露到公网；如果要放上线，至少先补上身份验证与授权。
+这是一个**本地练习用的多用户全栈应用**：已完成注册/登录、`scrypt` 密码加盐哈希、`HttpOnly` Session Cookie 与按用户隔离防越权（IDOR）。如果准备部署到公网，请额外补齐 HTTPS（并配置 `COOKIE_SECURE=true`）、登录限流、CSRF 额外加固和定期清理过期会话任务。
 
 界面没有使用 Tailwind 或组件库，图标是 `icons.tsx` 里的内联 SVG，样式都在 `globals.css`。这样可以直接在浏览器开发者工具里看清每个 class 的作用，也方便按自己的喜好重做外观。

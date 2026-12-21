@@ -1,18 +1,22 @@
 import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/features/auth/session";
 import { deleteCategory } from "@/features/todos/categoryRepository";
 import { parseTodoId } from "@/features/todos/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/**
- * DELETE /api/categories/:id：
- * 删除分类并记录审计日志；关联待办因外键 ON DELETE SET NULL 自动保留为「未分类」。
- */
+/** DELETE /api/categories/:id：仅允许删除当前用户的分类（防越权）。 */
 export async function DELETE(
   _request: Request,
   ctx: RouteContext<"/api/categories/[id]">,
 ) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "请先登录后再操作。" }, { status: 401 });
+  }
+
   const { id: rawId } = await ctx.params;
   const id = parseTodoId(rawId);
 
@@ -21,7 +25,7 @@ export async function DELETE(
   }
 
   try {
-    const result = await deleteCategory(id);
+    const result = await deleteCategory(user.id, id);
 
     if (!result.deleted) {
       return NextResponse.json(

@@ -1,16 +1,20 @@
 import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/features/auth/session";
 import { clearCompletedTodos } from "@/features/todos/todoRepository";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/**
- * POST /api/todos/clear-completed：
- * 在单个数据库事务中删除所有已完成待办并写入 todo_activity_logs 审计记录。
- */
+/** POST /api/todos/clear-completed：在事务中清空当前用户的已完成待办并写审计日志。 */
 export async function POST() {
   try {
-    const result = await clearCompletedTodos();
+    const user = await getCurrentUser();
+
+    if (!user) {
+      return NextResponse.json({ error: "请先登录后再操作。" }, { status: 401 });
+    }
+
+    const result = await clearCompletedTodos(user.id);
     return NextResponse.json(result);
   } catch (error) {
     console.error("POST /api/todos/clear-completed 失败：", error);

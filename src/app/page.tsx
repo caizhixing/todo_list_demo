@@ -1,3 +1,6 @@
+import { redirect } from "next/navigation";
+import { LogoutButton } from "@/features/auth/LogoutButton";
+import { getCurrentUser } from "@/features/auth/session";
 import { TodoApp } from "@/features/todos/TodoApp";
 import {
   listCategories,
@@ -15,8 +18,8 @@ import {
 /*
  * 首页（服务器组件）。
  *
- * 使用 Promise.all 并行读取待办列表（LEFT JOIN 分类）、全部分类、最近操作日志
- * 以及 Next.js 16 异步 searchParams，缩短首屏服务端响应时间。
+ * 先通过服务端 Session Cookie 核验登录态；未登录直接 redirect("/login")，
+ * 已登录则仅按 user.id 查询该用户自己的待办、分类和审计日志。
  */
 
 export const dynamic = "force-dynamic";
@@ -35,10 +38,16 @@ function getTodayIso(now: Date): string {
 }
 
 export default async function HomePage(props: PageProps<"/">) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    redirect("/login");
+  }
+
   const [initialTodos, initialCategories, initialActivityLogs, searchParams] = await Promise.all([
-    listTodos(),
-    listCategories(),
-    listRecentActivityLogs(6),
+    listTodos(user.id),
+    listCategories(user.id),
+    listRecentActivityLogs(user.id, 6),
     props.searchParams,
   ]);
 
@@ -62,10 +71,13 @@ export default async function HomePage(props: PageProps<"/">) {
             todo<span className="brand-dot">.</span>local
           </span>
         </div>
-        <p className="today-chip">
-          <CalendarIcon />
-          <span>{todayLabel}</span>
-        </p>
+        <div className="header-right">
+          <p className="today-chip">
+            <CalendarIcon />
+            <span>{todayLabel}</span>
+          </p>
+          <LogoutButton username={user.username} />
+        </div>
       </header>
 
       <main className="main">
@@ -76,8 +88,8 @@ export default async function HomePage(props: PageProps<"/">) {
             <span className="hero-accent">一件件完成。</span>
           </h1>
           <p className="intro-copy">
-            把脑海里的事放到这里，按分类、优先级和截止日期一件件推进。数据保存在这台电脑的
-            PostgreSQL 中——支持多表关联、事务批量清理与服务端实时检索。
+            把脑海里的事放到这里，按分类、优先级和截止日期一件件推进。当前以{" "}
+            <strong>@{user.username}</strong> 身份登录，所有待办与分类均按账号严格隔离。
           </p>
         </section>
 

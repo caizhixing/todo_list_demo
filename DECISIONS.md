@@ -7,7 +7,7 @@
 | 编号 | 业务问题 | 当前结论 |
 | --- | --- | --- |
 | D-001 | 要不要单独再写一个 Express 后端？ | 只用一个 Next.js 应用，Route Handlers 就是 Node.js 后端 |
-| D-002 | 需要登录和多个用户吗？ | 不需要，本机单人、一份清单 |
+| D-002 | 需要登录和多个用户吗？ | 已在路线 C 升级为多用户注册/登录（`scrypt` + `HttpOnly` Session Cookie + 按 `user_id` 隔离） |
 | D-003 | 一条待办的标题怎样才算合法？ | 去掉首尾空白后 1–100 个字符；前端和服务端都检查 |
 | D-004 | 新待办放哪里？勾选完成后会跳到列表底部吗？ | 最新创建的在最上面；勾选完成不改变位置 |
 | D-005 | 删除能不能撤销？ | 不能；先原地二选一确认，再真正删除 |
@@ -21,6 +21,7 @@
 | D-013 | 删除分类时，归属该分类的待办怎么办？ | 外键用 `ON DELETE SET NULL`，保留所有待办并自动变为「未分类」，并写审计日志 |
 | D-014 | 批量清空已完成如何保证与操作日志一致？ | 用 `pool.connect()` 借单个连接包在 `BEGIN / COMMIT / ROLLBACK` 事务中原子执行 |
 | D-015 | 连续打字搜索发服务端请求怎么防止旧响应覆盖新结果？ | 每次新输入由 `useEffect` 清理函数调用 `AbortController.abort()` 取消旧 `fetch`，并在 `todoApi.ts` 区分 `AbortError` 与真实断网 |
+| D-016 | 密码与会话凭证怎么存储、怎么防越权（IDOR）？ | `node:crypto` 异步 `scrypt` 随机盐哈希 + `timingSafeEqual`；Cookie 存随机令牌，库里只存 SHA-256 摘要；全表 SQL 绑定 `user_id` 并校验跨表分类归属 |
 
 ## D-001 只用一个 Next.js 应用
 
@@ -29,12 +30,11 @@
 - **没有选**：再建一个 Express 服务。那样需要两个进程、处理跨域和两套配置，对这个规模没有带来用户可感知的好处。以后如果 API 要独立部署或供别的客户端使用，可以再拆出去，数据库访问集中在 `src/features/todos/todoRepository.ts`，拆分成本可控。
 - **位置**：`src/app/api/todos/route.ts`、`src/app/api/todos/[id]/route.ts`、`src/lib/db.ts`。
 
-## D-002 单人、本机、无需登录
+## D-002 从单人本机演进为多用户隔离（路线 C 已升级）
 
-- **背景**：需求是「先做一个本地的网页应用」，没有提到账号、权限或分享。
-- **决定**：打开页面的人共享同一份待办列表，没有用户表、会话或登录页。部署给公网之前必须补身份验证和授权；当前只适合本机使用。
-- **没有选**：先加一个假登录或预置多用户。那会增加表单、密码存储和权限规则，却对第一版的核心功能没有帮助。
-- **位置**：README 的「范围说明」；接口没有任何鉴权中间件是刻意为之。
+- **背景**：第一版为了降低上手门槛刻意省略了登录；路线 C 补齐了完整的多用户认证与数据隔离。
+- **决定**：所有待办、分类和审计日志按 `user_id` 严格隔离；未登录访问 `/` 重定向到 `/login`，未登录调用 `/api/todos/**` 或 `/api/categories/**` 一律返回 `401`。首位注册的本地用户会在注册事务中自动认领此前单人阶段留下的 `user_id IS NULL` 存量数据，避免旧练习数据丢失。
+- **位置**：`db/migrations/004_add_users_and_sessions.sql`、`src/features/auth/`、`src/app/login/page.tsx`、`src/app/page.tsx`。
 
 ## D-003 标题规则：去空白、1–100 个字符
 
@@ -144,3 +144,12 @@
 - **背景**：用户在搜索框连续输入时，如果直接并发发多个 `GET /api/todos?q=...`，先发出的慢请求可能晚于后发出的快请求返回，导致旧结果覆盖新结果（竞态条件）。
 - **决定**：搜索词非空时在 `useEffect` 内创建 `AbortController` 并将 `signal` 传给 `listTodosRequest`；下一次输入或卸载时清理函数调用 `controller.abort()` 取消过时请求（类比 Kotlin Flow 的 `collectLatest`）。`todoApi.ts` 显式用 `isAbortError` 放行 `AbortError`，不误报“连接不到本地服务器”；服务端请求未返回前先展示本地即时筛选避免界面闪烁。
 - **位置**：`src/features/todos/todoApi.ts`、`src/features/todos/TodoApp.tsx`、`tests/todoApi.test.ts`。
+
+## D-016 认证安全与防越权（IDOR）设计
+
+- **背景**：多用户系统最容易踩的坑包括明文/弱哈希存密码、把令牌存进 `localStorage` 被 XSS 读取、用户名枚举，以及忘记校验外键归属导致的跨用户越权（IDOR）。
+- **决定**：
+  - 密码采用 Node.js 内置 `node:crypto` 的异步 `scrypt`（16 字节随机盐）派生存储，校验时使用 `timingSafeEqual` 防止时序侧信道；登录失败对「用户不存在」与「密码错误」统一返回 `401 用户名或密码错误`。
+  - 会话采用 32 字节随机 Token 写入 `HttpOnly` + `SameSite=Lax` Cookie，PostgreSQL `sessions` 表只存 `SHA-256(token)`；登出时删除服务端会话行立即吊销。本机 HTTP 联调默认 `secure=false`，公网 HTTPS 部署必须配置环境变量 `COOKIE_SECURE=true`。
+  - 防越权：每个业务仓储函数强制传入经服务端 Session 核验的 `userId`，所有 `SELECT / UPDATE / DELETE` 绑定 `user_id = $n`；写入 `categoryId` 前先核验该分类确实归属当前用户，阻止跨用户挂载他人分类；访问他人资源统一返回 `404` 而不泄露其存在性。
+- **位置**：`src/features/auth/crypto.ts`、`src/features/auth/session.ts`、`src/features/todos/todoRepository.ts`、`src/features/todos/categoryRepository.ts`。

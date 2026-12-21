@@ -35,9 +35,8 @@
   - 已完成：升级 `scripts/db.mjs` 支持版本化 `db/migrations/*.sql` + `schema_migrations` 表；新增 `priority` / `due_date` 字段与三层校验；支持标题搜索、优先级筛选与 URL 查询参数同步（`?filter=&priority=&q=`）；用 Node 24 原生 `node:test` 补齐 17 条单元测试。
 - [x] **阶段 2（路线 B）：多表关联 + 应用层数据库事务 + `AbortController`**
   - 已完成：新增迁移 `003`（`categories` 表 + `LOWER(name)` 唯一索引、`todos.category_id` 外键 `ON DELETE SET NULL`、`todo_activity_logs` 审计表）；实现 `LEFT JOIN`、可写 CTE、`LEFT JOIN + GROUP BY + COUNT`；实现 `pool.connect()` 显式事务（清空已完成 + 删除分类记日志）；接入服务端实时搜索与 `AbortController` 取消竞态请求，并补齐 21 条单测。
-- [ ] **阶段 3（路线 C）：认证与鉴权（全栈安全核心）**
-  - 目标：补齐注册/登录、`node:crypto` (`scrypt`) 密码加盐哈希、`HttpOnly` Session Cookie，以及用户数据隔离（防越权 / IDOR）。
-  - 核心知识点：Cookie 与 Session 生命周期、密码安全存储、服务端身份校验与资源归属检查。
+- [x] **阶段 3（路线 C）：认证与鉴权（全栈安全核心）**
+  - 已完成：新增迁移 `004`（`users`、`sessions` 表、全业务表 `user_id` 隔离及按用户唯一索引 `(user_id, LOWER(name))`）；用 Node 内置 `node:crypto` 实现异步 `scrypt` 随机盐哈希与 `timingSafeEqual` 校验；实现 `HttpOnly` Session Cookie（库中只存 SHA-256 摘要）与 `/login` 页面；全部接口与 SQL 落地防越权（含跨表 `categoryId` 归属核验）并补齐 27 条单测。
 - [ ] **阶段 4：生产部署意识与前端布局收尾**
   - 目标：验证 `npm run build && npm run start` 生产模式行为（含错误页 `digest` 差异），对比 Server Actions 与 Route Handler，并梳理 `globals.css` 中的 Flexbox / Grid 响应式布局。
 
@@ -54,3 +53,5 @@
 - **2026-12-21（路线 B · `AbortError` 误报断网）**：封装 `fetch` 的 `try/catch` 如果不区分 `AbortError`，每次 `AbortController.abort()` 取消旧搜索请求都会落入 `catch` 被包装成“连接不到本地服务器”。正确做法：在 `request()` 中先判断 `isAbortError(error) || init.signal?.aborted` 原样抛出，调用方静默忽略。
 - **2026-12-21（路线 B · React 19 `useEffect` 避免同步 `setState`）**：服务端搜索状态不把 `isLoading` 放进 `useEffect` 开头同步 `setState`，而是存 `{ key, todos, error }` 并用 `activeSearchKey !== serverSearch?.key` 在渲染期派生加载态，既满足 React 19 ESLint 规则又天然杜绝旧响应错位。
 - **2026-12-21（路线 B · PostgreSQL 可写 CTE + 驱动错误码）**：`INSERT/UPDATE ... RETURNING` 无法直接 `JOIN`，用 `WITH updated AS (UPDATE ... RETURNING *) SELECT ... LEFT JOIN categories` 可在一次往返内返回关联对象；路由层按 PG 错误码 `23505` → `409`、`23503` → `400` 精准映射，避免把业务冲突当 `500`。
+- **2026-12-21（路线 C · 多租户唯一索引与跨表 IDOR）**：单人表改多用户时，很容易漏掉两处隐蔽安全/约束问题：① `categories` 原先的全局唯一索引 `LOWER(name)` 会让用户 B 无法创建同名分类，必须改成 `(user_id, LOWER(name))`；② 即使给 `todos` 加了 `user_id`，如果用户 B 传了用户 A 的 `categoryId`，外键约束本身是会放行的——必须在写入前显式校验 `categories WHERE id = $1 AND user_id = $2`。
+- **2026-12-21（路线 C · `Secure` Cookie 与本机 HTTP 联调）**：`Next.js` 生产模式（`next build && next start`）在本地跑的是 `http://127.0.0.1`，如果硬编码 `secure: NODE_ENV === "production"`，本地 HTTP 客户端不会回传 Cookie。改用显式环境变量 `COOKIE_SECURE=true` 控制（公网 HTTPS 部署必须开启），同时保证了本地生产模式可完整验证会话链路。

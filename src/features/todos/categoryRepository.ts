@@ -3,9 +3,7 @@ import type { ActivityLog, Category, CategoryColor, CategoryCreateInput } from "
 import { DEFAULT_CATEGORY_COLOR } from "./validation";
 
 /*
- * 分类与操作日志仓储层：
- *   - listCategories 演示 LEFT JOIN + GROUP BY + COUNT 聚合统计；
- *   - deleteCategory 演示外键 ON DELETE SET NULL + 显式事务写审计日志。
+ * 分类与操作日志仓储层（按 userId 严格隔离，防越权）。
  */
 
 type CategoryRow = {
@@ -44,8 +42,8 @@ function mapActivityLogRow(row: ActivityLogRow): ActivityLog {
   };
 }
 
-/** 读取全部分类，并聚合统计每个分类下当前的待办条数。 */
-export async function listCategories(): Promise<Category[]> {
+/** 读取当前用户的全部分类，并聚合统计每个分类下当前的待办条数。 */
+export async function listCategories(userId: number): Promise<Category[]> {
   const result = await getPool().query<CategoryRow>(
     `SELECT
        c.id,
@@ -54,23 +52,28 @@ export async function listCategories(): Promise<Category[]> {
        COUNT(t.id)::int AS todo_count,
        c.created_at
      FROM categories c
-     LEFT JOIN todos t ON t.category_id = c.id
+     LEFT JOIN todos t ON t.category_id = c.id AND t.user_id = c.user_id
+     WHERE c.user_id = $1
      GROUP BY c.id
      ORDER BY c.created_at ASC, c.id ASC`,
+    [userId],
   );
 
   return result.rows.map(mapCategoryRow);
 }
 
-/** 新建一个分类。同名（忽略大小写）会触发唯一索引冲突（PG code = '23505'）。 */
-export async function createCategory(input: CategoryCreateInput): Promise<Category> {
+/** 为当前用户新建一个分类。同一用户内同名（忽略大小写）会触发 23505 唯一约束冲突。 */
+export async function createCategory(
+  userId: number,
+  input: CategoryCreateInput,
+): Promise<Category> {
   const color = input.color ?? DEFAULT_CATEGORY_COLOR;
 
   const result = await getPool().query<Omit<CategoryRow, "todo_count">>(
-    `INSERT INTO categories (name, color)
-     VALUES ($1, $2)
+    `INSERT INTO categories (user_id, name, color)
+     VALUES ($1, $2, $3)
      RETURNING id, name, color, created_at`,
-    [input.name, color],
+    [userId, input.name, color],
   );
 
   const row = result.rows[0];
@@ -88,11 +91,9 @@ export async function createCategory(input: CategoryCreateInput): Promise<Catego
   };
 }
 
-/**
- * 删除分类（在事务中删除分类并记录审计日志）。
- * 数据库外键 `ON DELETE SET NULL` 会自动把原属该分类的待办改为「未分类」，不会删除待办。
- */
+/** 删除当前用户的分类并记录审计日志；不存在或属于他人时返回 deleted: false。 */
 export async function deleteCategory(
+  userId: number,
   id: number,
 ): Promise<{ deleted: boolean; log: ActivityLog | null }> {
   const client = await getPool().connect();
@@ -101,14 +102,14 @@ export async function deleteCategory(
     await client.query("BEGIN");
 
     const countResult = await client.query<{ affected: number }>(
-      "SELECT COUNT(*)::int AS affected FROM todos WHERE category_id = $1",
-      [id],
+      "SELECT COUNT(*)::int AS affected FROM todos WHERE user_id = $1 AND category_id = $2",
+      [userId, id],
     );
     const affectedCount = countResult.rows[0]?.affected ?? 0;
 
     const deletedResult = await client.query<{ id: number; name: string }>(
-      "DELETE FROM categories WHERE id = $1 RETURNING id, name",
-      [id],
+      "DELETE FROM categories WHERE id = $1 AND user_id = $2 RETURNING id, name",
+      [id, userId],
     );
 
     const deletedCategory = deletedResult.rows[0];
@@ -124,10 +125,10 @@ export async function deleteCategory(
         : `删除空分类「${deletedCategory.name}」`;
 
     const logResult = await client.query<ActivityLogRow>(
-      `INSERT INTO todo_activity_logs (action, affected_count, summary)
-       VALUES ($1, $2, $3)
+      `INSERT INTO todo_activity_logs (user_id, action, affected_count, summary)
+       VALUES ($1, $2, $3, $4)
        RETURNING id, action, affected_count, summary, created_at`,
-      ["delete_category", affectedCount, summary],
+      [userId, "delete_category", affectedCount, summary],
     );
 
     await client.query("COMMIT");
@@ -145,14 +146,18 @@ export async function deleteCategory(
   }
 }
 
-/** 读取最近的操作审计日志（最新在前）。 */
-export async function listRecentActivityLogs(limit = 6): Promise<ActivityLog[]> {
+/** 读取当前用户最近的操作审计日志（最新在前）。 */
+export async function listRecentActivityLogs(
+  userId: number,
+  limit = 6,
+): Promise<ActivityLog[]> {
   const result = await getPool().query<ActivityLogRow>(
     `SELECT id, action, affected_count, summary, created_at
      FROM todo_activity_logs
+     WHERE user_id = $1
      ORDER BY created_at DESC, id DESC
-     LIMIT $1`,
-    [limit],
+     LIMIT $2`,
+    [userId, limit],
   );
 
   return result.rows.map(mapActivityLogRow);

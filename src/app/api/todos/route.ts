@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { createTodo, listTodos } from "@/features/todos/todoRepository";
+import { getCurrentUser } from "@/features/auth/session";
+import {
+  CategoryOwnershipError,
+  createTodo,
+  listTodos,
+} from "@/features/todos/todoRepository";
 import {
   parseSearchQuery,
   parseTodoCategoryFilter,
@@ -12,19 +17,22 @@ import { getPgErrorCode } from "@/lib/db";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/**
- * GET /api/todos：返回 { todos: Todo[] }。
- * 支持可选查询参数：filter、priority、category（all / none / 正整数 id）、q（标题关键词）。
- */
+/** GET /api/todos：仅返回当前登录用户的待办。未登录返回 401。 */
 export async function GET(request: Request) {
   try {
+    const user = await getCurrentUser();
+
+    if (!user) {
+      return NextResponse.json({ error: "请先登录后再查看待办。" }, { status: 401 });
+    }
+
     const { searchParams } = new URL(request.url);
     const filter = parseTodoFilter(searchParams.get("filter"));
     const priority = parseTodoPriorityFilter(searchParams.get("priority"));
     const category = parseTodoCategoryFilter(searchParams.get("category"));
     const query = parseSearchQuery(searchParams.get("q"));
 
-    const todos = await listTodos({ filter, priority, category, query });
+    const todos = await listTodos(user.id, { filter, priority, category, query });
     return NextResponse.json({ todos });
   } catch (error) {
     console.error("GET /api/todos 失败：", error);
@@ -35,11 +43,14 @@ export async function GET(request: Request) {
   }
 }
 
-/**
- * POST /api/todos：新增一条待办。
- * 请求体：{ "title": "买牛奶", "priority"?: "high", "dueDate"?: "2026-12-25" | null, "categoryId"?: 1 | null }
- */
+/** POST /api/todos：为当前登录用户新增一条待办。未登录返回 401。 */
 export async function POST(request: Request) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "请先登录后再操作。" }, { status: 401 });
+  }
+
   let body: unknown;
 
   try {
@@ -58,7 +69,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const todo = await createTodo({
+    const todo = await createTodo(user.id, {
       title: validation.title,
       priority: validation.priority,
       dueDate: validation.dueDate,
@@ -66,9 +77,9 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ todo }, { status: 201 });
   } catch (error) {
-    if (getPgErrorCode(error) === "23503") {
+    if (error instanceof CategoryOwnershipError || getPgErrorCode(error) === "23503") {
       return NextResponse.json(
-        { error: "所选分类不存在，可能已被删除。请刷新后重试。" },
+        { error: "所选分类不存在或无权使用。请刷新后重试。" },
         { status: 400 },
       );
     }

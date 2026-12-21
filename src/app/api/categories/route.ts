@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/features/auth/session";
 import { createCategory, listCategories } from "@/features/todos/categoryRepository";
 import { validateCategoryCreate } from "@/features/todos/validation";
 import { getPgErrorCode } from "@/lib/db";
@@ -6,10 +7,16 @@ import { getPgErrorCode } from "@/lib/db";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** GET /api/categories：返回全部分类及各自待办计数。 */
+/** GET /api/categories：返回当前登录用户的全部分类及各自待办计数。 */
 export async function GET() {
   try {
-    const categories = await listCategories();
+    const user = await getCurrentUser();
+
+    if (!user) {
+      return NextResponse.json({ error: "请先登录后再查看分类。" }, { status: 401 });
+    }
+
+    const categories = await listCategories(user.id);
     return NextResponse.json({ categories });
   } catch (error) {
     console.error("GET /api/categories 失败：", error);
@@ -20,8 +27,14 @@ export async function GET() {
   }
 }
 
-/** POST /api/categories：新增分类；重名（忽略大小写）返回 409 Conflict。 */
+/** POST /api/categories：为当前用户新增分类；同用户内重名返回 409 Conflict。 */
 export async function POST(request: Request) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "请先登录后再操作。" }, { status: 401 });
+  }
+
   let body: unknown;
 
   try {
@@ -40,7 +53,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const category = await createCategory({
+    const category = await createCategory(user.id, {
       name: validation.name,
       color: validation.color,
     });

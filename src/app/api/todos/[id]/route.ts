@@ -1,16 +1,27 @@
 import { NextResponse } from "next/server";
-import { deleteTodo, updateTodo } from "@/features/todos/todoRepository";
+import { getCurrentUser } from "@/features/auth/session";
+import {
+  CategoryOwnershipError,
+  deleteTodo,
+  updateTodo,
+} from "@/features/todos/todoRepository";
 import { parseTodoId, validateTodoPatch } from "@/features/todos/validation";
 import { getPgErrorCode } from "@/lib/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** PATCH /api/todos/:id：局部更新 title、completed、priority、dueDate 或 categoryId。 */
+/** PATCH /api/todos/:id：仅允许修改当前登录用户自己的待办（防越权）。 */
 export async function PATCH(
   request: Request,
   ctx: RouteContext<"/api/todos/[id]">,
 ) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "请先登录后再操作。" }, { status: 401 });
+  }
+
   const { id: rawId } = await ctx.params;
   const id = parseTodoId(rawId);
 
@@ -36,7 +47,7 @@ export async function PATCH(
   }
 
   try {
-    const todo = await updateTodo(id, validation.patch);
+    const todo = await updateTodo(user.id, id, validation.patch);
 
     if (!todo) {
       return NextResponse.json(
@@ -47,9 +58,9 @@ export async function PATCH(
 
     return NextResponse.json({ todo });
   } catch (error) {
-    if (getPgErrorCode(error) === "23503") {
+    if (error instanceof CategoryOwnershipError || getPgErrorCode(error) === "23503") {
       return NextResponse.json(
-        { error: "所选分类不存在，可能已被删除。请刷新后重试。" },
+        { error: "所选分类不存在或无权使用。请刷新后重试。" },
         { status: 400 },
       );
     }
@@ -62,11 +73,17 @@ export async function PATCH(
   }
 }
 
-/** DELETE /api/todos/:id：删除一条待办，成功返回 204 No Content。 */
+/** DELETE /api/todos/:id：仅允许删除当前登录用户自己的待办（防越权）。 */
 export async function DELETE(
   _request: Request,
   ctx: RouteContext<"/api/todos/[id]">,
 ) {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "请先登录后再操作。" }, { status: 401 });
+  }
+
   const { id: rawId } = await ctx.params;
   const id = parseTodoId(rawId);
 
@@ -75,7 +92,7 @@ export async function DELETE(
   }
 
   try {
-    const wasDeleted = await deleteTodo(id);
+    const wasDeleted = await deleteTodo(user.id, id);
 
     if (!wasDeleted) {
       return NextResponse.json(

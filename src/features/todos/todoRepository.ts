@@ -14,20 +14,26 @@ import { DEFAULT_TODO_PRIORITY } from "./validation";
 /*
  * Repository（仓储）层：把「待办」业务操作翻译成 PostgreSQL SQL。
  *
- * 路线 B 新增的核心数据库模式：
- *   1. LEFT JOIN categories：一条 SQL 同时带出待办所属分类的名称和色板（未分类则为 null）；
- *   2. 可写 CTE（WITH inserted AS (INSERT ... RETURNING *) SELECT ... LEFT JOIN ...）：
- *      写入和关联查询在一次数据库往返内完成；
- *   3. 显式事务（pool.connect() → BEGIN → 多条 SQL → COMMIT / ROLLBACK → finally release）：
- *      「清空已完成」与「写操作审计日志」原子提交，要么一起成功，要么一起回滚。
+ * 路线 C 安全边界（防越权 / IDOR）：
+ *   - 所有读写方法都强制接收已由服务端 Session 核验的 `userId`，
+ *     每条 SELECT / UPDATE / DELETE 都绑定 `user_id = $n`；
+ *   - 关联分类（categoryId）在写入前校验该分类确实归属于同一 userId，
+ *     防止用户 B 通过构造请求把用户 A 的分类 ID 挂到自己的待办上。
  */
+
+/** 尝试引用不存在或不属于当前用户的分类时抛出，由路由层转为 400。 */
+export class CategoryOwnershipError extends Error {
+  constructor(message = "所选分类不存在或无权使用。") {
+    super(message);
+    this.name = "CategoryOwnershipError";
+  }
+}
 
 type TodoRow = {
   id: number;
   title: string;
   completed: boolean;
   priority: TodoPriority;
-  /** 用 TO_CHAR(due_date, 'YYYY-MM-DD') 直接取日历字符串，避免 pg 转本地 Date 后跨时区少一天。 */
   due_date: string | null;
   category_id: number | null;
   category_name: string | null;
@@ -94,12 +100,24 @@ function mapActivityLogRow(row: ActivityLogRow): ActivityLog {
   };
 }
 
-/**
- * 读取待办列表（LEFT JOIN categories），支持按状态、优先级、分类与标题关键词在数据库侧筛选。
- */
-export async function listTodos(filters: TodoQueryFilters = {}): Promise<Todo[]> {
-  const conditions: string[] = [];
-  const values: unknown[] = [];
+async function assertCategoryBelongsToUser(userId: number, categoryId: number): Promise<void> {
+  const check = await getPool().query(
+    "SELECT 1 FROM categories WHERE id = $1 AND user_id = $2",
+    [categoryId, userId],
+  );
+
+  if ((check.rowCount ?? 0) === 0) {
+    throw new CategoryOwnershipError();
+  }
+}
+
+/** 读取当前用户的待办列表（LEFT JOIN 当前用户的分类）。 */
+export async function listTodos(
+  userId: number,
+  filters: TodoQueryFilters = {},
+): Promise<Todo[]> {
+  const conditions: string[] = ["t.user_id = $1"];
+  const values: unknown[] = [userId];
 
   if (filters.filter === "active") {
     conditions.push("t.completed = FALSE");
@@ -126,13 +144,11 @@ export async function listTodos(filters: TodoQueryFilters = {}): Promise<Todo[]>
     conditions.push(`t.title ILIKE $${values.length} ESCAPE '\\'`);
   }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-
   const result = await getPool().query<TodoRow>(
     `SELECT ${TODO_JOIN_COLUMNS}
      FROM todos t
-     LEFT JOIN categories c ON c.id = t.category_id
-     ${whereClause}
+     LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
+     WHERE ${conditions.join(" AND ")}
      ORDER BY t.created_at DESC, t.id DESC`,
     values,
   );
@@ -140,39 +156,40 @@ export async function listTodos(filters: TodoQueryFilters = {}): Promise<Todo[]>
   return result.rows.map(mapTodoRow);
 }
 
-/** 按 id 查找一条待办（含关联分类）；找不到时返回 null。 */
-export async function findTodoById(id: number): Promise<Todo | null> {
+/** 按 id 查找当前用户的单条待办；不存在或属于他人时返回 null。 */
+export async function findTodoById(userId: number, id: number): Promise<Todo | null> {
   const result = await getPool().query<TodoRow>(
     `SELECT ${TODO_JOIN_COLUMNS}
      FROM todos t
-     LEFT JOIN categories c ON c.id = t.category_id
-     WHERE t.id = $1`,
-    [id],
+     LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
+     WHERE t.id = $1 AND t.user_id = $2`,
+    [id, userId],
   );
 
   const row = result.rows[0];
   return row ? mapTodoRow(row) : null;
 }
 
-/**
- * 新增一条待办，并用可写 CTE 顺带 LEFT JOIN 查出分类信息。
- * 如果传入不存在的 categoryId，PostgreSQL 会抛出外键错误（code = '23503'）。
- */
-export async function createTodo(input: TodoCreateInput): Promise<Todo> {
+/** 新增一条归属当前用户的待办；若指定了 categoryId 会先校验归属权。 */
+export async function createTodo(userId: number, input: TodoCreateInput): Promise<Todo> {
   const priority = input.priority ?? DEFAULT_TODO_PRIORITY;
   const dueDate = input.dueDate ?? null;
   const categoryId = input.categoryId ?? null;
 
+  if (categoryId !== null) {
+    await assertCategoryBelongsToUser(userId, categoryId);
+  }
+
   const result = await getPool().query<TodoRow>(
     `WITH inserted AS (
-       INSERT INTO todos (title, priority, due_date, category_id)
-       VALUES ($1, $2, $3::date, $4)
+       INSERT INTO todos (user_id, title, priority, due_date, category_id)
+       VALUES ($1, $2, $3, $4::date, $5)
        RETURNING *
      )
      SELECT ${TODO_JOIN_COLUMNS}
      FROM inserted t
-     LEFT JOIN categories c ON c.id = t.category_id`,
-    [input.title, priority, dueDate, categoryId],
+     LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id`,
+    [userId, input.title, priority, dueDate, categoryId],
   );
 
   const row = result.rows[0];
@@ -184,10 +201,16 @@ export async function createTodo(input: TodoCreateInput): Promise<Todo> {
   return mapTodoRow(row);
 }
 
-/**
- * 修改一条待办，并用可写 CTE 返回最新的 Todo（含关联分类）；不存在则返回 null。
- */
-export async function updateTodo(id: number, patch: TodoPatch): Promise<Todo | null> {
+/** 修改当前用户的单条待办；记录不存在或属于他人时返回 null（不泄露他人资源存在性）。 */
+export async function updateTodo(
+  userId: number,
+  id: number,
+  patch: TodoPatch,
+): Promise<Todo | null> {
+  if (patch.categoryId !== undefined && patch.categoryId !== null) {
+    await assertCategoryBelongsToUser(userId, patch.categoryId);
+  }
+
   const assignments: string[] = [];
   const values: unknown[] = [];
 
@@ -217,7 +240,7 @@ export async function updateTodo(id: number, patch: TodoPatch): Promise<Todo | n
   }
 
   if (assignments.length === 0) {
-    return findTodoById(id);
+    return findTodoById(userId, id);
   }
 
   assignments.push("updated_at = NOW()");
@@ -225,16 +248,19 @@ export async function updateTodo(id: number, patch: TodoPatch): Promise<Todo | n
   values.push(id);
   const idPlaceholder = `$${values.length}`;
 
+  values.push(userId);
+  const userIdPlaceholder = `$${values.length}`;
+
   const result = await getPool().query<TodoRow>(
     `WITH updated AS (
        UPDATE todos
        SET ${assignments.join(", ")}
-       WHERE id = ${idPlaceholder}
+       WHERE id = ${idPlaceholder} AND user_id = ${userIdPlaceholder}
        RETURNING *
      )
      SELECT ${TODO_JOIN_COLUMNS}
      FROM updated t
-     LEFT JOIN categories c ON c.id = t.category_id`,
+     LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id`,
     values,
   );
 
@@ -242,21 +268,17 @@ export async function updateTodo(id: number, patch: TodoPatch): Promise<Todo | n
   return row ? mapTodoRow(row) : null;
 }
 
-/** 永久删除一条待办。返回 true 表示确实删掉了一行，false 表示这个 id 本来就不存在。 */
-export async function deleteTodo(id: number): Promise<boolean> {
-  const result = await getPool().query("DELETE FROM todos WHERE id = $1", [id]);
+/** 删除当前用户的单条待办；不存在或属于他人时返回 false。 */
+export async function deleteTodo(userId: number, id: number): Promise<boolean> {
+  const result = await getPool().query(
+    "DELETE FROM todos WHERE id = $1 AND user_id = $2",
+    [id, userId],
+  );
   return (result.rowCount ?? 0) > 0;
 }
 
-/**
- * 批量清空所有已完成待办，并在同一个数据库事务内写入操作审计日志。
- *
- * 关键点：
- *   - 必须通过 `getPool().connect()` 借出同一个 client 执行 BEGIN / SQL / COMMIT，
- *     不能用 `pool.query()`（每次可能拿到不同连接，事务会失效）；
- *   - `finally` 中必须调用 `client.release()` 归还连接，否则连接池很快耗尽。
- */
-export async function clearCompletedTodos(): Promise<ClearCompletedResponse> {
+/** 仅清空「当前用户」的已完成待办，并在同一事务中记录该用户的操作审计日志。 */
+export async function clearCompletedTodos(userId: number): Promise<ClearCompletedResponse> {
   const client = await getPool().connect();
 
   try {
@@ -264,8 +286,9 @@ export async function clearCompletedTodos(): Promise<ClearCompletedResponse> {
 
     const deletedResult = await client.query<{ id: number; title: string }>(
       `DELETE FROM todos
-       WHERE completed = TRUE
+       WHERE user_id = $1 AND completed = TRUE
        RETURNING id, title`,
+      [userId],
     );
 
     const deletedIds = deletedResult.rows.map((row) => row.id);
@@ -284,10 +307,10 @@ export async function clearCompletedTodos(): Promise<ClearCompletedResponse> {
     const summary = `清空已完成待办：共清理 ${deletedCount} 条（${previewTitles}${suffix}）`;
 
     const logResult = await client.query<ActivityLogRow>(
-      `INSERT INTO todo_activity_logs (action, affected_count, summary)
-       VALUES ($1, $2, $3)
+      `INSERT INTO todo_activity_logs (user_id, action, affected_count, summary)
+       VALUES ($1, $2, $3, $4)
        RETURNING id, action, affected_count, summary, created_at`,
-      ["clear_completed", deletedCount, summary],
+      [userId, "clear_completed", deletedCount, summary],
     );
 
     await client.query("COMMIT");
