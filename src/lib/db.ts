@@ -71,3 +71,19 @@ export function getPool(): Pool {
 
   return globalForPool.__todoPool;
 }
+
+/**
+ * 提取 PostgreSQL 驱动错误码（例如 '23505' 唯一约束冲突、'23503' 外键约束冲突）。
+ * 不是数据库错误时返回 null。
+ */
+export function getPgErrorCode(error: unknown): string | null {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+
+    if (typeof code === "string") {
+      return code;
+    }
+  }
+
+  return null;
+}

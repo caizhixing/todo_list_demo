@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { CalendarIcon, CloseIcon, PlusIcon } from "./icons";
 import { getTodoErrorMessage } from "./todoApi";
-import type { TodoCreateInput, TodoPriority } from "./types";
+import type { Category, TodoCreateInput, TodoPriority } from "./types";
 import {
   DEFAULT_TODO_PRIORITY,
   TODO_TITLE_MAX_LENGTH,
@@ -13,11 +13,11 @@ import {
 
 /*
  * TodoComposer（待办输入区）负责「把一条新待办加进来」，
- * 支持填写标题，并可选设置优先级（低/中/高）和截止日期（YYYY-MM-DD）。
+ * 支持填写标题，并可选设置分类、优先级（低/中/高）和截止日期（YYYY-MM-DD）。
  */
 
 type TodoComposerProps = {
-  /** 由父组件提供：把校验过的待办数据提交给后端。失败时抛出错误（Promise reject）。 */
+  categories: readonly Category[];
   onCreate: (input: TodoCreateInput) => Promise<void>;
 };
 
@@ -27,10 +27,11 @@ const PRIORITY_OPTIONS: readonly { value: TodoPriority; label: string }[] = [
   { value: "high", label: "高" },
 ];
 
-export function TodoComposer({ onCreate }: TodoComposerProps) {
+export function TodoComposer({ categories, onCreate }: TodoComposerProps) {
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState<TodoPriority>(DEFAULT_TODO_PRIORITY);
   const [dueDate, setDueDate] = useState("");
+  const [categoryId, setCategoryId] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,6 +58,8 @@ export function TodoComposer({ onCreate }: TodoComposerProps) {
       return;
     }
 
+    const parsedCategoryId = categoryId.length > 0 ? Number(categoryId) : null;
+
     setIsSubmitting(true);
     setErrorMessage(null);
 
@@ -65,10 +68,12 @@ export function TodoComposer({ onCreate }: TodoComposerProps) {
         title: titleValidation.title,
         priority,
         dueDate: dueDateValidation.dueDate,
+        categoryId: parsedCategoryId,
       });
       setTitle("");
       setPriority(DEFAULT_TODO_PRIORITY);
       setDueDate("");
+      setCategoryId("");
     } catch (error) {
       setErrorMessage(getTodoErrorMessage(error));
     } finally {
@@ -119,6 +124,27 @@ export function TodoComposer({ onCreate }: TodoComposerProps) {
         </div>
 
         <div className="composer-options">
+          <div className="composer-option-group">
+            <label htmlFor="new-todo-category" className="option-label">
+              分类
+            </label>
+            <select
+              id="new-todo-category"
+              name="categoryId"
+              className="category-select"
+              value={categoryId}
+              disabled={isSubmitting}
+              onChange={(event) => setCategoryId(event.target.value)}
+            >
+              <option value="">未分类</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="composer-option-group" role="group" aria-label="选择新待办的优先级">
             <span className="option-label">优先级</span>
             <div className="priority-picker">

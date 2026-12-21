@@ -18,6 +18,9 @@
 | D-010 | 请求失败或断网时怎么办？会不会自动重试？ | 不自动重试；显示中文错误，保留输入，由用户手动再试 |
 | D-011 | 表结构变了怎么办？ | 按版本号顺序执行 `db/migrations/*.sql`，由 `schema_migrations` 表记录已应用版本 |
 | D-012 | 优先级和截止日期怎么存、怎么避免时区错一天？ | 优先级默认 `medium`；截止日期存 PostgreSQL `DATE`，用 `TO_CHAR` 输出 `YYYY-MM-DD` |
+| D-013 | 删除分类时，归属该分类的待办怎么办？ | 外键用 `ON DELETE SET NULL`，保留所有待办并自动变为「未分类」，并写审计日志 |
+| D-014 | 批量清空已完成如何保证与操作日志一致？ | 用 `pool.connect()` 借单个连接包在 `BEGIN / COMMIT / ROLLBACK` 事务中原子执行 |
+| D-015 | 连续打字搜索发服务端请求怎么防止旧响应覆盖新结果？ | 每次新输入由 `useEffect` 清理函数调用 `AbortController.abort()` 取消旧 `fetch`，并在 `todoApi.ts` 区分 `AbortError` 与真实断网 |
 
 ## D-001 只用一个 Next.js 应用
 
@@ -120,3 +123,24 @@
   - `due_date` 使用 PostgreSQL `DATE`（可为空），查询时统一用 `TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date` 输出纯日历字符串；应用层用 `Date.UTC` 反向核对年月日，拦截 `"2026-02-29"` 等无效日历日期并返回 `400`；`PATCH` 传 `dueDate: null` 或空字符串即可清除截止日期。
   - 是否逾期由 `page.tsx` 在服务端生成 `todayIso`（`YYYY-MM-DD`）下发，客户端纯函数 `isTodoOverdue` 只对「未完成且 `dueDate < todayIso`」标红，避免水合不一致。
 - **位置**：`db/migrations/002_add_priority_and_due_date.sql`、`src/features/todos/validation.ts`、`src/features/todos/todoRepository.ts`、`src/features/todos/selectors.ts`。
+
+## D-013 分类表、一对多外键与删除策略
+
+- **背景**：路线 B 引入 `categories` 表并与 `todos` 建立一对多关系（`todos.category_id -> categories.id`）。
+- **决定**：
+  - 分类名称使用函数唯一索引 `LOWER(name)`，在数据库层防止大小写不同但同名的重复分类，Route Handler 捕获 PostgreSQL 错误码 `23505` 返回 `409 Conflict`。
+  - `todos.category_id` 使用 `ON DELETE SET NULL` 而非 `CASCADE`：删除分类不会误删待办，只会把原关联待办置为未分类；提交不存在的 `categoryId` 时捕获外键错误码 `23503` 返回 `400`。
+  - `INSERT / UPDATE` 使用 PostgreSQL 可写 CTE（`WITH inserted AS (...) SELECT ... LEFT JOIN categories`），单次数据库往返即可返回完整关联对象。
+- **位置**：`db/migrations/003_add_categories_and_activity_logs.sql`、`src/features/todos/todoRepository.ts`、`src/features/todos/categoryRepository.ts`。
+
+## D-014 显式事务与操作审计日志
+
+- **背景**：批量「清空已完成」和「删除分类」涉及多条 SQL（删数据 + 写 `todo_activity_logs` 审计记录），不能用 `pool.query()` 分散执行。
+- **决定**：通过 `const client = await getPool().connect()` 借出同一个数据库连接，依次执行 `BEGIN`、业务 SQL、写审计日志、`COMMIT`；异常时 `ROLLBACK`，`finally` 中必然调用 `client.release()` 归还连接。
+- **位置**：`src/features/todos/todoRepository.ts`（`clearCompletedTodos`）、`src/features/todos/categoryRepository.ts`（`deleteCategory`）、`src/app/api/todos/clear-completed/route.ts`。
+
+## D-015 服务端实时搜索与 `AbortController` 请求取消
+
+- **背景**：用户在搜索框连续输入时，如果直接并发发多个 `GET /api/todos?q=...`，先发出的慢请求可能晚于后发出的快请求返回，导致旧结果覆盖新结果（竞态条件）。
+- **决定**：搜索词非空时在 `useEffect` 内创建 `AbortController` 并将 `signal` 传给 `listTodosRequest`；下一次输入或卸载时清理函数调用 `controller.abort()` 取消过时请求（类比 Kotlin Flow 的 `collectLatest`）。`todoApi.ts` 显式用 `isAbortError` 放行 `AbortError`，不误报“连接不到本地服务器”；服务端请求未返回前先展示本地即时筛选避免界面闪烁。
+- **位置**：`src/features/todos/todoApi.ts`、`src/features/todos/TodoApp.tsx`、`tests/todoApi.test.ts`。

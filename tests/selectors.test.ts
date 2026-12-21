@@ -10,6 +10,8 @@ const SAMPLE_TODOS: readonly Todo[] = [
     completed: false,
     priority: "high",
     dueDate: "2026-12-20",
+    categoryId: 1,
+    category: { id: 1, name: "工作", color: "terracotta" },
     createdAt: "2026-12-19T10:00:00.000Z",
     updatedAt: "2026-12-19T10:00:00.000Z",
   },
@@ -19,6 +21,8 @@ const SAMPLE_TODOS: readonly Todo[] = [
     completed: true,
     priority: "low",
     dueDate: "2026-12-18",
+    categoryId: null,
+    category: null,
     createdAt: "2026-12-18T10:00:00.000Z",
     updatedAt: "2026-12-18T10:00:00.000Z",
   },
@@ -28,6 +32,8 @@ const SAMPLE_TODOS: readonly Todo[] = [
     completed: false,
     priority: "medium",
     dueDate: "2026-12-25",
+    categoryId: 2,
+    category: { id: 2, name: "学习", color: "slate" },
     createdAt: "2026-12-17T10:00:00.000Z",
     updatedAt: "2026-12-17T10:00:00.000Z",
   },
@@ -49,7 +55,18 @@ describe("filterTodos", () => {
     );
   });
 
-  it("filters by priority and case-insensitive title query together", () => {
+  it("filters by category (specific id and uncategorized)", () => {
+    assert.deepEqual(
+      filterTodos(SAMPLE_TODOS, "all", { category: "1" }).map((todo) => todo.id),
+      [1],
+    );
+    assert.deepEqual(
+      filterTodos(SAMPLE_TODOS, "all", { category: "none" }).map((todo) => todo.id),
+      [2],
+    );
+  });
+
+  it("filters by priority, category, and case-insensitive title query together", () => {
     assert.deepEqual(
       filterTodos(SAMPLE_TODOS, "all", { priority: "high" }).map((todo) => todo.id),
       [1],
@@ -61,9 +78,11 @@ describe("filterTodos", () => {
     );
 
     assert.deepEqual(
-      filterTodos(SAMPLE_TODOS, "active", { priority: "high", query: "next.js" }).map(
-        (todo) => todo.id,
-      ),
+      filterTodos(SAMPLE_TODOS, "active", {
+        priority: "high",
+        category: "1",
+        query: "next.js",
+      }).map((todo) => todo.id),
       [1],
     );
 
@@ -88,15 +107,10 @@ describe("isTodoOverdue", () => {
   it("marks only incomplete todos with dueDate earlier than today as overdue", () => {
     const today = "2026-12-21";
 
-    // 未完成且截止日期早于今天 → 逾期
     assert.equal(isTodoOverdue(SAMPLE_TODOS[0], today), true);
-    // 已完成即使截止日期早于今天 → 不算逾期
     assert.equal(isTodoOverdue(SAMPLE_TODOS[1], today), false);
-    // 未完成但截止日期在未来 → 不逾期
     assert.equal(isTodoOverdue(SAMPLE_TODOS[2], today), false);
-    // 截止日期就是今天 → 今天内不算逾期
     assert.equal(isTodoOverdue({ completed: false, dueDate: today }, today), false);
-    // 未设置截止日期 → 不逾期
     assert.equal(isTodoOverdue({ completed: false, dueDate: null }, today), false);
   });
 });

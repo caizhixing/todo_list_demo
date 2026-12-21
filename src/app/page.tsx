@@ -1,8 +1,13 @@
 import { TodoApp } from "@/features/todos/TodoApp";
+import {
+  listCategories,
+  listRecentActivityLogs,
+} from "@/features/todos/categoryRepository";
 import { CalendarIcon, CheckIcon } from "@/features/todos/icons";
 import { listTodos } from "@/features/todos/todoRepository";
 import {
   parseSearchQuery,
+  parseTodoCategoryFilter,
   parseTodoFilter,
   parseTodoPriorityFilter,
 } from "@/features/todos/validation";
@@ -10,24 +15,18 @@ import {
 /*
  * 首页（服务器组件）。
  *
- * 在 Next.js 里，app/page.tsx 默认是「服务器组件」：这段代码只在服务器上运行，
- * 不会被打包进浏览器。所以我们可以在这里安全地直接连接 PostgreSQL 读取待办，
- * 并通过 Next.js 16 的异步 props.searchParams 读取 URL 上的筛选和搜索条件。
+ * 使用 Promise.all 并行读取待办列表（LEFT JOIN 分类）、全部分类、最近操作日志
+ * 以及 Next.js 16 异步 searchParams，缩短首屏服务端响应时间。
  */
 
 export const dynamic = "force-dynamic";
 
-/** 生成右上角的「12月21日 · 星期一」。 */
 function getTodayLabel(now: Date): string {
   const date = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" }).format(now);
   const weekday = new Intl.DateTimeFormat("zh-CN", { weekday: "long" }).format(now);
   return `${date} · ${weekday}`;
 }
 
-/**
- * 生成服务端当天的日历日期字符串（YYYY-MM-DD），传给客户端用于判断是否逾期。
- * 在服务端统一计算后下发，避免服务器与浏览器时区差异引发 React 水合不一致。
- */
 function getTodayIso(now: Date): string {
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
@@ -36,8 +35,10 @@ function getTodayIso(now: Date): string {
 }
 
 export default async function HomePage(props: PageProps<"/">) {
-  const [initialTodos, searchParams] = await Promise.all([
+  const [initialTodos, initialCategories, initialActivityLogs, searchParams] = await Promise.all([
     listTodos(),
+    listCategories(),
+    listRecentActivityLogs(6),
     props.searchParams,
   ]);
 
@@ -47,6 +48,7 @@ export default async function HomePage(props: PageProps<"/">) {
 
   const initialFilter = parseTodoFilter(searchParams.filter);
   const initialPriority = parseTodoPriorityFilter(searchParams.priority);
+  const initialCategory = parseTodoCategoryFilter(searchParams.category);
   const initialQuery = parseSearchQuery(searchParams.q);
 
   return (
@@ -74,15 +76,18 @@ export default async function HomePage(props: PageProps<"/">) {
             <span className="hero-accent">一件件完成。</span>
           </h1>
           <p className="intro-copy">
-            把脑海里的事放到这里，按优先级和截止日期一件件推进。数据保存在这台电脑的 PostgreSQL
-            中——刷新不会丢，筛选条件也会同步保存在地址栏里。
+            把脑海里的事放到这里，按分类、优先级和截止日期一件件推进。数据保存在这台电脑的
+            PostgreSQL 中——支持多表关联、事务批量清理与服务端实时检索。
           </p>
         </section>
 
         <TodoApp
           initialTodos={initialTodos}
+          initialCategories={initialCategories}
+          initialActivityLogs={initialActivityLogs}
           initialFilter={initialFilter}
           initialPriority={initialPriority}
+          initialCategory={initialCategory}
           initialQuery={initialQuery}
           todayIso={todayIso}
         />

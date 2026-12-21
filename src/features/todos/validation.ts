@@ -1,4 +1,6 @@
 import type {
+  CategoryColor,
+  TodoCategoryFilter,
   TodoFilter,
   TodoPatch,
   TodoPriority,
@@ -9,7 +11,7 @@ import type {
  * 这个文件负责「校验用户输入」和「安全解析 URL 查询参数」。
  *
  * 为什么校验要单独放一个文件？
- *   1. 页面里的表单和 API 路由都需要同样的规则（不能为空、最多 100 个字、合法日期）；
+ *   1. 页面里的表单和 API 路由都需要同样的规则；
  *   2. API 是真正的大门：即使有人绕过页面直接发请求，也要被挡住；
  *   3. 纯函数（同样输入永远得到同样输出）很容易用 node:test 写单元测试。
  */
@@ -17,32 +19,34 @@ import type {
 /** 一条待办最多允许的字符数。数据库迁移文件里的 CHECK 约束也使用了同一个数字。 */
 export const TODO_TITLE_MAX_LENGTH = 100;
 
+/** 分类名称最多允许的字符数（与 categories_name_length 约束一致）。 */
+export const CATEGORY_NAME_MAX_LENGTH = 24;
+
 /** 合法优先级白名单。`as const` 保留字面量，供运行时检查复用。 */
 export const TODO_PRIORITIES = ["low", "medium", "high"] as const;
 
 /** 新增待办未传优先级时的默认值。 */
 export const DEFAULT_TODO_PRIORITY: TodoPriority = "medium";
 
+/** 合法分类颜色白名单。 */
+export const CATEGORY_COLORS = ["terracotta", "sage", "slate", "amber", "sand"] as const;
+
+/** 新增分类未传颜色时的默认值。 */
+export const DEFAULT_CATEGORY_COLOR: CategoryColor = "terracotta";
+
 /** 搜索关键词允许的最大长度，避免把异常超长查询带进 URL 或 SQL。 */
 export const TODO_SEARCH_MAX_LENGTH = 100;
 
-/** 校验成功时返回「清理过」的标题；失败时返回可以直接展示给用户的中文错误。 */
 export type TitleValidationResult =
   | { ok: true; title: string }
   | { ok: false; error: string };
 
-/**
- * 校验并清理待办标题。
- *
- * @param input 可能是任何东西：表单值、JSON 里的字段，甚至 undefined。
- *              参数类型写 unknown 是在提醒调用者「先检查，再使用」。
- */
+/** 校验并清理待办标题。 */
 export function validateTodoTitle(input: unknown): TitleValidationResult {
   if (typeof input !== "string") {
     return { ok: false, error: "待办内容必须是一段文字。" };
   }
 
-  // trim() 会去掉开头和结尾的空格、换行、制表符。只输入空格不算有效内容。
   const title = input.trim();
 
   if (title.length === 0) {
@@ -74,15 +78,7 @@ export type DueDateValidationResult =
   | { ok: false; error: string };
 
 /**
- * 校验截止日期。
- *
- * 允许值：
- *   - null 或空字符串 "" → 转为 null（表示无截止日期 / 清除截止日期）；
- *   - 合法的日历日期字符串 "YYYY-MM-DD"（如 "2026-12-25"）。
- *
- * 为什么不能只靠正则 /^\d{4}-\d{2}-\d{2}$/？
- *   因为 "2026-02-30" 或 "2026-13-01" 能过正则，但送进 PostgreSQL 的 DATE 列会报错 500。
- *   用 Date.UTC 构造再反查年月日，可以把不存在的日期拦在应用层并返回 400。
+ * 校验截止日期：支持 null / 空串（清除日期）或真实合法的 YYYY-MM-DD 日历日期。
  */
 export function validateDueDate(input: unknown): DueDateValidationResult {
   if (input === null) {
@@ -126,10 +122,104 @@ export function validateDueDate(input: unknown): DueDateValidationResult {
   return { ok: true, dueDate: trimmed };
 }
 
+export type CategoryIdValidationResult =
+  | { ok: true; categoryId: number | null }
+  | { ok: false; error: string };
+
 /**
- * 判断一个 JSON 值是不是「普通对象」。
- * 请求体可能是 null、数组、字符串……直接读字段可能会报错，所以先缩小类型。
+ * 校验待办关联的分类编号（categoryId）：
+ * 允许 null（未分类）或正安全整数（例如 1、2）。
  */
+export function validateCategoryId(input: unknown): CategoryIdValidationResult {
+  if (input === null) {
+    return { ok: true, categoryId: null };
+  }
+
+  if (typeof input === "number" && Number.isSafeInteger(input) && input > 0) {
+    return { ok: true, categoryId: input };
+  }
+
+  return { ok: false, error: "分类编号必须是正整数或 null。" };
+}
+
+export type CategoryNameValidationResult =
+  | { ok: true; name: string }
+  | { ok: false; error: string };
+
+/** 校验并清理分类名称：去掉首尾空白后 1～24 个字符。 */
+export function validateCategoryName(input: unknown): CategoryNameValidationResult {
+  if (typeof input !== "string") {
+    return { ok: false, error: "分类名称必须是一段文字。" };
+  }
+
+  const name = input.trim();
+
+  if (name.length === 0) {
+    return { ok: false, error: "请先输入分类名称。" };
+  }
+
+  if (name.length > CATEGORY_NAME_MAX_LENGTH) {
+    return { ok: false, error: `分类名称最多 ${CATEGORY_NAME_MAX_LENGTH} 个字。` };
+  }
+
+  return { ok: true, name };
+}
+
+export type CategoryColorValidationResult =
+  | { ok: true; color: CategoryColor }
+  | { ok: false; error: string };
+
+/** 校验分类颜色标签。 */
+export function validateCategoryColor(input: unknown): CategoryColorValidationResult {
+  if (
+    input === "terracotta" ||
+    input === "sage" ||
+    input === "slate" ||
+    input === "amber" ||
+    input === "sand"
+  ) {
+    return { ok: true, color: input };
+  }
+
+  return { ok: false, error: "分类颜色不在允许的色板范围内。" };
+}
+
+export type CategoryCreateValidationResult =
+  | { ok: true; name: string; color: CategoryColor }
+  | { ok: false; error: string };
+
+/** 校验 POST /api/categories 的请求体。 */
+export function validateCategoryCreate(input: unknown): CategoryCreateValidationResult {
+  if (!isRecord(input)) {
+    return { ok: false, error: "请求体必须是一个 JSON 对象，例如 { \"name\": \"工作\" }。" };
+  }
+
+  const nameResult = validateCategoryName(input.name);
+
+  if (!nameResult.ok) {
+    return nameResult;
+  }
+
+  let color: CategoryColor = DEFAULT_CATEGORY_COLOR;
+
+  if ("color" in input && input.color !== undefined) {
+    const colorResult = validateCategoryColor(input.color);
+
+    if (!colorResult.ok) {
+      return colorResult;
+    }
+
+    color = colorResult.color;
+  }
+
+  return {
+    ok: true,
+    name: nameResult.name,
+    color,
+  };
+}
+
+/** 判断一个 JSON 值是不是「普通对象」。 */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -153,12 +243,18 @@ export function parseTodoId(rawId: string): number | null {
 }
 
 export type CreateValidationResult =
-  | { ok: true; title: string; priority: TodoPriority; dueDate: string | null }
+  | {
+      ok: true;
+      title: string;
+      priority: TodoPriority;
+      dueDate: string | null;
+      categoryId: number | null;
+    }
   | { ok: false; error: string };
 
 /**
  * 校验 POST /api/todos 的请求体。
- * title 必填；priority 缺省为 "medium"；dueDate 缺省为 null。
+ * title 必填；priority 缺省为 "medium"；dueDate 和 categoryId 缺省为 null。
  */
 export function validateTodoCreate(input: unknown): CreateValidationResult {
   if (!isRecord(input)) {
@@ -195,23 +291,34 @@ export function validateTodoCreate(input: unknown): CreateValidationResult {
     dueDate = dueDateResult.dueDate;
   }
 
+  let categoryId: number | null = null;
+
+  if ("categoryId" in input && input.categoryId !== undefined) {
+    const categoryIdResult = validateCategoryId(input.categoryId);
+
+    if (!categoryIdResult.ok) {
+      return categoryIdResult;
+    }
+
+    categoryId = categoryIdResult.categoryId;
+  }
+
   return {
     ok: true,
     title: titleResult.title,
     priority,
     dueDate,
+    categoryId,
   };
 }
 
-/** PATCH 请求体的校验结果：通过时带有干净的 patch，不通过时带有错误文案。 */
 export type PatchValidationResult =
   | { ok: true; patch: TodoPatch }
   | { ok: false; error: string };
 
 /**
  * 校验 PATCH /api/todos/:id 的请求体。
- * 接受 title、completed、priority、dueDate 四个白名单字段，且至少提供其中一项。
- * 其余未知字段会被忽略，避免把用户输入直接拼进 SQL。
+ * 接受 title、completed、priority、dueDate、categoryId 五个白名单字段，且至少提供其中一项。
  */
 export function validateTodoPatch(input: unknown): PatchValidationResult {
   if (!isRecord(input)) {
@@ -263,8 +370,22 @@ export function validateTodoPatch(input: unknown): PatchValidationResult {
     hasSupportedField = true;
   }
 
+  if ("categoryId" in input) {
+    const categoryIdResult = validateCategoryId(input.categoryId);
+
+    if (!categoryIdResult.ok) {
+      return categoryIdResult;
+    }
+
+    patch.categoryId = categoryIdResult.categoryId;
+    hasSupportedField = true;
+  }
+
   if (!hasSupportedField) {
-    return { ok: false, error: "请至少提供 title、completed、priority 或 dueDate 中的一项。" };
+    return {
+      ok: false,
+      error: "请至少提供 title、completed、priority、dueDate 或 categoryId 中的一项。",
+    };
   }
 
   return { ok: true, patch };
@@ -298,6 +419,28 @@ export function parseTodoPriorityFilter(
 
   if (raw === "low" || raw === "medium" || raw === "high") {
     return raw;
+  }
+
+  return "all";
+}
+
+/**
+ * 安全解析 URL 中的分类筛选参数（?category=...）：
+ *   - "none" → 未分类；
+ *   - 正整数字符串（如 "3"）→ 对应分类编号；
+ *   - 其他值或缺失 → 回退为 "all"。
+ */
+export function parseTodoCategoryFilter(
+  value: string | string[] | null | undefined,
+): TodoCategoryFilter {
+  const raw = getSingleParam(value);
+
+  if (raw === "none") {
+    return "none";
+  }
+
+  if (raw && parseTodoId(raw) !== null) {
+    return `${Number(raw)}`;
   }
 
   return "all";

@@ -1,4 +1,10 @@
 import type {
+  ActivityLog,
+  Category,
+  CategoryCreateInput,
+  CategoryListResponse,
+  CategoryResponse,
+  ClearCompletedResponse,
   Todo,
   TodoCreateInput,
   TodoListResponse,
@@ -10,16 +16,12 @@ import type {
 /*
  * 这个文件运行在浏览器里，负责用 fetch() 和我们的后端 API 说话。
  *
- * 把 fetch 调用集中到这里的好处：
- *   - 组件里只写 await createTodoRequest(input)，不用记 URL、HTTP 方法和请求头的细节；
- *   - 所有请求都按同样方式检查是否成功、提取错误信息，页面上的报错文案也更统一；
- *   - 返回的数据带有 Todo 类型，编辑器能帮你检查字段名。
+ * 路线 B 新增要点：
+ *   - 支持传入 AbortSignal（AbortController.signal）主动取消过时请求；
+ *   - 在 request() 中显式区分 AbortError 与真实断网：被取消的请求原样抛出 AbortError，
+ *     不会误报「连接不到本地服务器」。
  */
 
-/**
- * 自定义错误类型：区分「我们的 API 返回了错误」和「程序里其他意外的错误」。
- * status 保存 HTTP 状态码（例如 400、404、500），方便以后根据状态码做不同处理。
- */
 export class TodoApiError extends Error {
   status: number;
 
@@ -30,10 +32,15 @@ export class TodoApiError extends Error {
   }
 }
 
-/**
- * 把任何 catch 到的错误转换成可以展示给用户的中文句子。
- * catch 到的值在 TypeScript 里是 unknown（不一定是 Error 实例），所以要先判断。
- */
+/** 判断一个异常是不是由 AbortController 主动取消导致的。 */
+export function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException || error instanceof Error) &&
+    error.name === "AbortError"
+  );
+}
+
+/** 把任何 catch 到的错误转换成可以展示给用户的中文句子。 */
 export function getTodoErrorMessage(error: unknown): string {
   if (error instanceof TodoApiError) {
     return error.message;
@@ -46,7 +53,6 @@ export function getTodoErrorMessage(error: unknown): string {
   return "操作没有成功，请稍后再试。";
 }
 
-/** 从失败的响应里读取后端返回的 { error: "..." }。 */
 async function readErrorMessage(response: Response): Promise<string> {
   try {
     const body: unknown = await response.json();
@@ -59,20 +65,24 @@ async function readErrorMessage(response: Response): Promise<string> {
       }
     }
   } catch {
-    // 有些错误（例如 500 页面）返回的不是 JSON。解析失败时直接使用下面的通用提示。
+    // 响应不是 JSON 时退回通用文案。
   }
 
   return `请求失败（HTTP ${response.status}）。请稍后重试。`;
 }
 
-/** 统一的请求入口：网络断开时给出友好提示，HTTP 状态不是 2xx 时抛出 TodoApiError。 */
+/** 统一的请求入口：保留 AbortError，网络断开抛出友好提示，非 2xx 抛出 TodoApiError。 */
 async function request(url: string, init: RequestInit): Promise<Response> {
   let response: Response;
 
   try {
     response = await fetch(url, init);
-  } catch {
-    // fetch 只有在网络层失败（比如开发服务器被关掉）时才会抛错；HTTP 400/500 不会。
+  } catch (error) {
+    // 被 AbortController 取消的请求不是「断网」，必须原样抛给调用方静默处理。
+    if (isAbortError(error) || init.signal?.aborted) {
+      throw error;
+    }
+
     throw new TodoApiError(
       "连接不到本地服务器。请确认终端里的 npm run dev 仍在运行，然后重试。",
       0,
@@ -86,8 +96,11 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   return response;
 }
 
-/** GET /api/todos：支持传入可选查询参数，供服务端筛选或客户端刷新使用。 */
-export async function listTodosRequest(filters: TodoQueryFilters = {}): Promise<Todo[]> {
+/** GET /api/todos：支持查询参数与 AbortSignal 取消过时搜索请求。 */
+export async function listTodosRequest(
+  filters: TodoQueryFilters = {},
+  signal?: AbortSignal,
+): Promise<Todo[]> {
   const params = new URLSearchParams();
 
   if (filters.filter && filters.filter !== "all") {
@@ -98,6 +111,10 @@ export async function listTodosRequest(filters: TodoQueryFilters = {}): Promise<
     params.set("priority", filters.priority);
   }
 
+  if (filters.category && filters.category !== "all") {
+    params.set("category", filters.category);
+  }
+
   const trimmedQuery = (filters.query ?? "").trim();
 
   if (trimmedQuery.length > 0) {
@@ -106,12 +123,12 @@ export async function listTodosRequest(filters: TodoQueryFilters = {}): Promise<
 
   const queryString = params.toString();
   const url = queryString.length > 0 ? `/api/todos?${queryString}` : "/api/todos";
-  const response = await request(url, { method: "GET" });
+  const response = await request(url, { method: "GET", signal });
   const data = (await response.json()) as TodoListResponse;
   return data.todos;
 }
 
-/** POST /api/todos：新增一条待办，返回数据库保存后的完整 Todo（包含 id、优先级、截止日期和时间）。 */
+/** POST /api/todos：新增一条待办。 */
 export async function createTodoRequest(input: TodoCreateInput): Promise<Todo> {
   const response = await request("/api/todos", {
     method: "POST",
@@ -123,7 +140,7 @@ export async function createTodoRequest(input: TodoCreateInput): Promise<Todo> {
   return data.todo;
 }
 
-/** PATCH /api/todos/:id：只提交需要修改的字段，例如 { completed: true } 或 { title, priority, dueDate }。 */
+/** PATCH /api/todos/:id：局部修改待办。 */
 export async function updateTodoRequest(id: number, patch: TodoPatch): Promise<Todo> {
   const response = await request(`/api/todos/${id}`, {
     method: "PATCH",
@@ -135,7 +152,38 @@ export async function updateTodoRequest(id: number, patch: TodoPatch): Promise<T
   return data.todo;
 }
 
-/** DELETE /api/todos/:id：成功时后端返回 204 No Content，正文为空，所以这里不需要解析 JSON。 */
+/** DELETE /api/todos/:id：删除单条待办（204 No Content）。 */
 export async function deleteTodoRequest(id: number): Promise<void> {
   await request(`/api/todos/${id}`, { method: "DELETE" });
+}
+
+/** POST /api/todos/clear-completed：在事务中清空全部已完成待办并写入审计日志。 */
+export async function clearCompletedTodosRequest(): Promise<ClearCompletedResponse> {
+  const response = await request("/api/todos/clear-completed", { method: "POST" });
+  return (await response.json()) as ClearCompletedResponse;
+}
+
+/** GET /api/categories：获取全部分类列表。 */
+export async function listCategoriesRequest(): Promise<Category[]> {
+  const response = await request("/api/categories", { method: "GET" });
+  const data = (await response.json()) as CategoryListResponse;
+  return data.categories;
+}
+
+/** POST /api/categories：新建分类。 */
+export async function createCategoryRequest(input: CategoryCreateInput): Promise<Category> {
+  const response = await request("/api/categories", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+
+  const data = (await response.json()) as CategoryResponse;
+  return data.category;
+}
+
+/** DELETE /api/categories/:id：删除分类，返回本次事务生成的审计日志。 */
+export async function deleteCategoryRequest(id: number): Promise<{ log: ActivityLog | null }> {
+  const response = await request(`/api/categories/${id}`, { method: "DELETE" });
+  return (await response.json()) as { log: ActivityLog | null };
 }

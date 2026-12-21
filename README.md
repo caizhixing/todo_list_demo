@@ -93,20 +93,25 @@ npm run dev
 | `completed` | `BOOLEAN NOT NULL DEFAULT FALSE` | 是否完成 |
 | `priority` | `TEXT NOT NULL DEFAULT 'medium'` | 优先级：`low` / `medium` / `high`（含 `CHECK` 约束） |
 | `due_date` | `DATE` | 截止日期（可空，接口返回 `YYYY-MM-DD` 或 `null`） |
+| `category_id` | `INTEGER REFERENCES categories(id) ON DELETE SET NULL` | 关联分类外键（删除分类时自动变为未分类） |
 | `created_at` / `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | 创建、最后修改时间 |
 
-迁移文件位于 `db/migrations/`（配合 `schema_migrations` 表按版本跟踪）。接口把字段转成 camelCase，时间转成 ISO 字符串；列表按最新创建在前排序（`created_at DESC, id DESC`）。
+此外还有 `categories`（分类表，含 `LOWER(name)` 唯一索引）与 `todo_activity_logs`（事务操作审计表）。迁移文件位于 `db/migrations/`（配合 `schema_migrations` 表按版本跟踪）。接口把字段转成 camelCase，时间转成 ISO 字符串；列表按最新创建在前排序（`created_at DESC, id DESC`）。
 
 ### HTTP 接口
 
-所有接口都在 `src/app/api/todos/`，返回 JSON；失败时格式为 `{ "error": "中文说明" }`。
+所有接口都在 `src/app/api/`，返回 JSON；失败时格式为 `{ "error": "中文说明" }`。
 
 | 方法 | 地址 | 请求体 | 成功响应 |
 | --- | --- | --- | --- |
-| GET | `/api/todos`（支持 `?filter=&priority=&q=`） | — | `200 { "todos": Todo[] }` |
-| POST | `/api/todos` | `{ "title": "买牛奶", "priority"?: "high", "dueDate"?: "2026-12-25" }` | `201 { "todo": Todo }` |
-| PATCH | `/api/todos/:id` | `{ "title"?, "completed"?, "priority"?, "dueDate"? }`（至少一个） | `200 { "todo": Todo }` |
+| GET | `/api/todos`（支持 `?filter=&priority=&category=&q=`） | — | `200 { "todos": Todo[] }` |
+| POST | `/api/todos` | `{ "title", "priority"?, "dueDate"?, "categoryId"? }` | `201 { "todo": Todo }` |
+| PATCH | `/api/todos/:id` | `{ "title"?, "completed"?, "priority"?, "dueDate"?, "categoryId"? }`（至少一个） | `200 { "todo": Todo }` |
 | DELETE | `/api/todos/:id` | — | `204`，无正文 |
+| POST | `/api/todos/clear-completed` | — | `200 { "deletedCount", "deletedIds", "log" }`（事务） |
+| GET | `/api/categories` | — | `200 { "categories": Category[] }` |
+| POST | `/api/categories` | `{ "name": "工作", "color"?: "terracotta" }` | `201 { "category": Category }`（重名 `409`） |
+| DELETE | `/api/categories/:id` | — | `200 { "log": ActivityLog \| null }`（事务） |
 
 `Todo` 的形状：
 
@@ -117,6 +122,8 @@ type Todo = {
   completed: boolean;
   priority: "low" | "medium" | "high";
   dueDate: string | null;
+  categoryId: number | null;
+  category: { id: number; name: string; color: CategoryColor } | null;
   createdAt: string;
   updatedAt: string;
 };

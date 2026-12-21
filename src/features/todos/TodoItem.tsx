@@ -4,18 +4,19 @@ import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CalendarIcon, CheckIcon, CloseIcon, PencilIcon, TrashIcon } from "./icons";
 import { isTodoOverdue } from "./selectors";
 import { getTodoErrorMessage } from "./todoApi";
-import type { Todo, TodoPatch, TodoPriority } from "./types";
+import type { Category, Todo, TodoPatch, TodoPriority } from "./types";
 import { TODO_TITLE_MAX_LENGTH, validateDueDate, validateTodoTitle } from "./validation";
 
 /*
  * TodoItem（单条待办）有三种显示状态，同一时间只显示其中一种：
- *   1. 正常行：复选框 + 标题 + 优先级/截止日期标签 + 「编辑 / 删除」按钮；
- *   2. 编辑状态：同时可修改标题、优先级、截止日期（Enter 保存、Esc 取消）；
+ *   1. 正常行：复选框 + 标题 + 分类/优先级/截止日期标签 + 「编辑 / 删除」按钮；
+ *   2. 编辑状态：同时可修改标题、分类、优先级、截止日期（Enter 保存、Esc 取消）；
  *   3. 确认删除：先问「确定吗？」，而不是点一下垃圾桶就立刻删掉。
  */
 
 type TodoItemProps = {
   todo: Todo;
+  categories: readonly Category[];
   todayIso: string;
   isPending: boolean;
   onToggle: (id: number, completed: boolean) => Promise<void>;
@@ -37,6 +38,7 @@ const PRIORITY_OPTIONS: readonly { value: TodoPriority; label: string }[] = [
 
 export function TodoItem({
   todo,
+  categories,
   todayIso,
   isPending,
   onToggle,
@@ -47,6 +49,9 @@ export function TodoItem({
   const [draftTitle, setDraftTitle] = useState(todo.title);
   const [draftPriority, setDraftPriority] = useState<TodoPriority>(todo.priority);
   const [draftDueDate, setDraftDueDate] = useState(todo.dueDate ?? "");
+  const [draftCategoryId, setDraftCategoryId] = useState(
+    todo.categoryId === null ? "" : String(todo.categoryId),
+  );
   const [editError, setEditError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
@@ -74,6 +79,7 @@ export function TodoItem({
     setDraftTitle(todo.title);
     setDraftPriority(todo.priority);
     setDraftDueDate(todo.dueDate ?? "");
+    setDraftCategoryId(todo.categoryId === null ? "" : String(todo.categoryId));
     setEditError(null);
     setActionError(null);
     setIsConfirmingDelete(false);
@@ -84,6 +90,7 @@ export function TodoItem({
     setDraftTitle(todo.title);
     setDraftPriority(todo.priority);
     setDraftDueDate(todo.dueDate ?? "");
+    setDraftCategoryId(todo.categoryId === null ? "" : String(todo.categoryId));
     setEditError(null);
     setIsEditing(false);
   }
@@ -110,6 +117,8 @@ export function TodoItem({
       return;
     }
 
+    const parsedCategoryId = draftCategoryId.length > 0 ? Number(draftCategoryId) : null;
+
     // 只把真正改动的字段放进 PATCH，避免无效请求和多余覆盖。
     const patch: TodoPatch = {};
 
@@ -123,6 +132,10 @@ export function TodoItem({
 
     if (dueDateValidation.dueDate !== todo.dueDate) {
       patch.dueDate = dueDateValidation.dueDate;
+    }
+
+    if (parsedCategoryId !== todo.categoryId) {
+      patch.categoryId = parsedCategoryId;
     }
 
     if (Object.keys(patch).length === 0) {
@@ -216,6 +229,26 @@ export function TodoItem({
           </div>
 
           <div className="todo-edit-options">
+            <div className="composer-option-group">
+              <label htmlFor={`edit-category-${todo.id}`} className="option-label">
+                分类
+              </label>
+              <select
+                id={`edit-category-${todo.id}`}
+                className="category-select"
+                value={draftCategoryId}
+                disabled={isPending}
+                onChange={(event) => setDraftCategoryId(event.target.value)}
+              >
+                <option value="">未分类</option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="composer-option-group" role="group" aria-label="修改优先级">
               <span className="option-label">优先级</span>
               <div className="priority-picker">
@@ -336,6 +369,15 @@ export function TodoItem({
           <div className="todo-content">
             <span className="todo-title">{todo.title}</span>
             <div className="todo-meta-badges">
+              {todo.category !== null ? (
+                <span className="category-badge">
+                  <span
+                    className={`category-dot is-${todo.category.color}`}
+                    aria-hidden="true"
+                  />
+                  {todo.category.name}
+                </span>
+              ) : null}
               <span className={`priority-badge is-${todo.priority}`}>
                 {PRIORITY_LABELS[todo.priority]}
               </span>
