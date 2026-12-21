@@ -20,14 +20,14 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const envPath = path.join(projectRoot, ".env.local");
-const schemaPath = path.join(projectRoot, "db", "schema.sql");
+const migrationsDir = path.join(projectRoot, "db", "migrations");
 const mode = process.argv[2] ?? "setup";
 
 const DEFAULT_ADMIN_USER = process.env.PGADMIN_USER ?? "postgres";
@@ -40,8 +40,8 @@ class SetupError extends Error {}
 function showHelp() {
   console.log(`数据库准备脚本
 
-  npm run db:setup    创建应用账号和数据库、写入 .env.local，然后建表
-  npm run db:migrate  使用 .env.local 里已有的连接信息，只重新执行 db/schema.sql
+  npm run db:setup    创建应用账号和数据库、写入 .env.local，然后按顺序执行 db/migrations/*.sql
+  npm run db:migrate  使用 .env.local 里已有的连接信息，执行尚未应用过的增量迁移 SQL
 
 可选环境变量：
   PGHOST / PGPORT           PostgreSQL 主机和端口（默认 localhost 和 5432）
@@ -121,17 +121,53 @@ function loadProjectEnv() {
   }
 }
 
-async function applySchema(client) {
-  const sql = readFileSync(schemaPath, "utf8");
+async function applyMigrations(client) {
+  if (!existsSync(migrationsDir)) {
+    throw new SetupError("没有找到 db/migrations 目录，无法执行数据库迁移。");
+  }
 
-  // 把「整个建表过程」放在一个事务里：中途任何一句失败，全部回滚，不留半成品。
-  await client.query("BEGIN");
-  try {
-    await client.query(sql);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
+  // 迁移记录表：记录每个已成功执行的 SQL 文件名，避免重复执行旧迁移。
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  const files = readdirSync(migrationsDir)
+    .filter((file) => file.endsWith(".sql"))
+    .sort((a, b) => a.localeCompare(b));
+
+  const appliedResult = await client.query("SELECT version FROM schema_migrations");
+  const appliedVersions = new Set(appliedResult.rows.map((row) => String(row.version)));
+
+  let appliedCount = 0;
+
+  for (const file of files) {
+    if (appliedVersions.has(file)) {
+      continue;
+    }
+
+    const sql = readFileSync(path.join(migrationsDir, file), "utf8");
+
+    // 每个迁移文件单独包在一个事务里：SQL 执行和版本记录要么一起成功，要么一起回滚。
+    await client.query("BEGIN");
+    try {
+      await client.query(sql);
+      await client.query("INSERT INTO schema_migrations (version) VALUES ($1)", [file]);
+      await client.query("COMMIT");
+      appliedCount += 1;
+      console.log(`  ✓ 已应用迁移：${file}`);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw new SetupError(`执行迁移 ${file} 失败：${describeError(error)}`);
+    }
+  }
+
+  if (appliedCount === 0) {
+    console.log(`  所有迁移已是最新（共 ${files.length} 个）。`);
+  } else {
+    console.log(`  本次共应用 ${appliedCount} 个迁移。`);
   }
 }
 
@@ -143,8 +179,11 @@ async function migrateWithUrl(databaseUrl) {
 
   try {
     await client.connect();
-    await applySchema(client);
+    await applyMigrations(client);
   } catch (error) {
+    if (error instanceof SetupError) {
+      throw error;
+    }
     throw new SetupError(
       `无法使用 .env.local 里的 DATABASE_URL 准备数据库：${describeError(error)}\n` +
         "如果这是第一次设置后出现的问题，可以检查 PostgreSQL 服务是否启动。\n" +

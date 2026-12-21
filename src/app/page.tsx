@@ -1,46 +1,53 @@
 import { TodoApp } from "@/features/todos/TodoApp";
-import { CheckIcon, CalendarIcon } from "@/features/todos/icons";
+import { CalendarIcon, CheckIcon } from "@/features/todos/icons";
 import { listTodos } from "@/features/todos/todoRepository";
+import {
+  parseSearchQuery,
+  parseTodoFilter,
+  parseTodoPriorityFilter,
+} from "@/features/todos/validation";
 
 /*
  * 首页（服务器组件）。
  *
  * 在 Next.js 里，app/page.tsx 默认是「服务器组件」：这段代码只在服务器上运行，
- * 不会被打包进浏览器。所以我们可以在这里安全地直接连接 PostgreSQL 读取待办。
- * 浏览器收到的是已经渲染好的 HTML，打开页面的第一眼就有完整内容，不需要等一堆 JavaScript。
- *
- * 执行顺序：
- *   1. 请求 / 时，Next.js 调用 HomePage；
- *   2. listTodos() 执行 SELECT 查询，拿到数据库里的待办；
- *   3. 把列表作为 initialTodos 交给客户端组件 <TodoApp />；
- *   4. TodoApp 在浏览器接管之后的点击、勾选、编辑、删除。
- *
- * 如果数据库连不上，listTodos() 会抛出错误，Next.js 会显示同目录下的 error.tsx。
+ * 不会被打包进浏览器。所以我们可以在这里安全地直接连接 PostgreSQL 读取待办，
+ * 并通过 Next.js 16 的异步 props.searchParams 读取 URL 上的筛选和搜索条件。
  */
 
-/*
- * 每次打开页面都重新查询数据库，不缓存结果。
- * （这个项目本来就没有开启 cacheComponents，Route 默认也是动态的；显式写出来是为了让意图更清楚，
- * 并避免以后有人开启缓存配置后读到旧数据。）
- */
 export const dynamic = "force-dynamic";
 
-/**
- * 生成右上角的「12月15日 · 星期二」。
- *
- * 为什么要在服务器上算好再传下去？如果服务器和浏览器所在的时区或时刻不同，
- * 同一段 new Date() 可能渲染出不同的日期，React 在「水合」时会警告内容不一致。
- * 把格式化后的字符串作为纯文本传下去，就完全没有这个问题。
- */
+/** 生成右上角的「12月21日 · 星期一」。 */
 function getTodayLabel(now: Date): string {
   const date = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" }).format(now);
   const weekday = new Intl.DateTimeFormat("zh-CN", { weekday: "long" }).format(now);
   return `${date} · ${weekday}`;
 }
 
-export default async function HomePage() {
-  const initialTodos = await listTodos();
-  const todayLabel = getTodayLabel(new Date());
+/**
+ * 生成服务端当天的日历日期字符串（YYYY-MM-DD），传给客户端用于判断是否逾期。
+ * 在服务端统一计算后下发，避免服务器与浏览器时区差异引发 React 水合不一致。
+ */
+function getTodayIso(now: Date): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export default async function HomePage(props: PageProps<"/">) {
+  const [initialTodos, searchParams] = await Promise.all([
+    listTodos(),
+    props.searchParams,
+  ]);
+
+  const now = new Date();
+  const todayLabel = getTodayLabel(now);
+  const todayIso = getTodayIso(now);
+
+  const initialFilter = parseTodoFilter(searchParams.filter);
+  const initialPriority = parseTodoPriorityFilter(searchParams.priority);
+  const initialQuery = parseSearchQuery(searchParams.q);
 
   return (
     <div className="site-shell">
@@ -67,12 +74,18 @@ export default async function HomePage() {
             <span className="hero-accent">一件件完成。</span>
           </h1>
           <p className="intro-copy">
-            把脑海里的事放到这里，一件一件去完成。数据保存在这台电脑的 PostgreSQL
-            中——刷新不会丢，也不会离开你的电脑。
+            把脑海里的事放到这里，按优先级和截止日期一件件推进。数据保存在这台电脑的 PostgreSQL
+            中——刷新不会丢，筛选条件也会同步保存在地址栏里。
           </p>
         </section>
 
-        <TodoApp initialTodos={initialTodos} />
+        <TodoApp
+          initialTodos={initialTodos}
+          initialFilter={initialFilter}
+          initialPriority={initialPriority}
+          initialQuery={initialQuery}
+          todayIso={todayIso}
+        />
       </main>
 
       <footer className="site-footer">

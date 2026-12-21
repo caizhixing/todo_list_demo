@@ -1,10 +1,17 @@
-import type { Todo, TodoListResponse, TodoPatch, TodoResponse } from "./types";
+import type {
+  Todo,
+  TodoCreateInput,
+  TodoListResponse,
+  TodoPatch,
+  TodoQueryFilters,
+  TodoResponse,
+} from "./types";
 
 /*
  * 这个文件运行在浏览器里，负责用 fetch() 和我们的后端 API 说话。
  *
  * 把 fetch 调用集中到这里的好处：
- *   - 组件里只写 await createTodoRequest(title)，不用记 URL、HTTP 方法和请求头的细节；
+ *   - 组件里只写 await createTodoRequest(input)，不用记 URL、HTTP 方法和请求头的细节；
  *   - 所有请求都按同样方式检查是否成功、提取错误信息，页面上的报错文案也更统一；
  *   - 返回的数据带有 Todo 类型，编辑器能帮你检查字段名。
  */
@@ -79,26 +86,44 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   return response;
 }
 
-/** GET /api/todos（目前页面在服务器端直接读数据库，这个函数留给以后需要浏览器端刷新时使用）。 */
-export async function listTodosRequest(): Promise<Todo[]> {
-  const response = await request("/api/todos", { method: "GET" });
+/** GET /api/todos：支持传入可选查询参数，供服务端筛选或客户端刷新使用。 */
+export async function listTodosRequest(filters: TodoQueryFilters = {}): Promise<Todo[]> {
+  const params = new URLSearchParams();
+
+  if (filters.filter && filters.filter !== "all") {
+    params.set("filter", filters.filter);
+  }
+
+  if (filters.priority && filters.priority !== "all") {
+    params.set("priority", filters.priority);
+  }
+
+  const trimmedQuery = (filters.query ?? "").trim();
+
+  if (trimmedQuery.length > 0) {
+    params.set("q", trimmedQuery);
+  }
+
+  const queryString = params.toString();
+  const url = queryString.length > 0 ? `/api/todos?${queryString}` : "/api/todos";
+  const response = await request(url, { method: "GET" });
   const data = (await response.json()) as TodoListResponse;
   return data.todos;
 }
 
-/** POST /api/todos：新增一条待办，返回数据库保存后的完整 Todo（包含 id 和创建时间）。 */
-export async function createTodoRequest(title: string): Promise<Todo> {
+/** POST /api/todos：新增一条待办，返回数据库保存后的完整 Todo（包含 id、优先级、截止日期和时间）。 */
+export async function createTodoRequest(input: TodoCreateInput): Promise<Todo> {
   const response = await request("/api/todos", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify(input),
   });
 
   const data = (await response.json()) as TodoResponse;
   return data.todo;
 }
 
-/** PATCH /api/todos/:id：只提交需要修改的字段，例如 { completed: true } 或 { title: "新标题" }。 */
+/** PATCH /api/todos/:id：只提交需要修改的字段，例如 { completed: true } 或 { title, priority, dueDate }。 */
 export async function updateTodoRequest(id: number, patch: TodoPatch): Promise<Todo> {
   const response = await request(`/api/todos/${id}`, {
     method: "PATCH",

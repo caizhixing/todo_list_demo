@@ -89,3 +89,22 @@ export function AlertIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/** 放大镜：标题关键词搜索框使用。 */
+export function SearchIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.6-3.6" />
+    </Icon>
+  );
+}
+
+/** 叉号：清除搜索词或截止日期使用。 */
+export function CloseIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M18 6 6 18M6 6l12 12" />
+    </Icon>
+  );
+}

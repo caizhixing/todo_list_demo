@@ -11,12 +11,13 @@
 | D-003 | 一条待办的标题怎样才算合法？ | 去掉首尾空白后 1–100 个字符；前端和服务端都检查 |
 | D-004 | 新待办放哪里？勾选完成后会跳到列表底部吗？ | 最新创建的在最上面；勾选完成不改变位置 |
 | D-005 | 删除能不能撤销？ | 不能；先原地二选一确认，再真正删除 |
-| D-006 | 筛选是在服务器查，还是浏览器查？ | 浏览器用纯函数筛选；数量统计基于全部待办 |
+| D-006 | 筛选是在服务器查，还是浏览器查？ | 浏览器即时筛选 + 同步到 URL 查询参数；`GET /api/todos` 同时支持服务端筛选 |
 | D-007 | 点击后马上改界面，还是等服务器确认？ | 等服务器确认成功才更新界面；期间禁用该条操作 |
 | D-008 | 顶部日期由谁、按哪个时区生成？ | 服务器用 `zh-CN` 格式化；页面每次请求都读最新数据 |
 | D-009 | 应用怎样拿到数据库密码？ | `db:setup` 随机生成应用密码并写入被忽略的 `.env.local`；不保存管理员密码 |
 | D-010 | 请求失败或断网时怎么办？会不会自动重试？ | 不自动重试；显示中文错误，保留输入，由用户手动再试 |
-| D-011 | 表结构变了怎么办？ | 当前只有可重复执行的 `db/schema.sql`；未引入迁移框架 |
+| D-011 | 表结构变了怎么办？ | 按版本号顺序执行 `db/migrations/*.sql`，由 `schema_migrations` 表记录已应用版本 |
+| D-012 | 优先级和截止日期怎么存、怎么避免时区错一天？ | 优先级默认 `medium`；截止日期存 PostgreSQL `DATE`，用 `TO_CHAR` 输出 `YYYY-MM-DD` |
 
 ## D-001 只用一个 Next.js 应用
 
@@ -56,12 +57,13 @@
 - **没有选**：点一下立即删除、弹浏览器 `confirm()`、或做回收站/软删除。原地确认适合这个条目数量和界面，浏览器弹窗破坏体验，回收站需要额外清理规则和页面。
 - **位置**：`src/features/todos/TodoItem.tsx` 的 `handleConfirmDelete` / 确认区；`handleDelete` 在 `TodoApp.tsx`。
 
-## D-006 筛选和计数都在浏览器完成，计数看「全部」
+## D-006 筛选状态同步到 URL，服务端接口同步支持查询参数
 
-- **背景**：列表数据已经全部在页面上，服务器端再写三套查询没有收益。
-- **决定**：提供「全部 / 未完成 / 已完成」三个筛选，用 `selectors.ts` 里的纯函数在浏览器里算出可见条目。每个筛选旁的数字始终是**全部待办中**对应的数量（不是当前筛选下的数量）；底部剩余数只数未完成项。筛选只改变显示，不会发请求、不会修改数据。刷新后筛选回到「全部」，不把筛选记到数据库或网址里。
-- **没有选**：默认只看未完成（新用户可能以为已完成的数据丢了）；为筛选结果再做分页（当前学习项目不需要）。
-- **位置**：`src/features/todos/selectors.ts`、`src/features/todos/TodoApp.tsx`。
+- **背景**：路线 A 加入了标题关键词搜索与优先级筛选后，如果刷新页面就丢失筛选条件，体验和可分享性都会变差。
+- **决定**：
+  - 状态筛选（`filter`）、优先级筛选（`priority`）和搜索词（`q`）由 `page.tsx` 在服务端通过 `await props.searchParams` 解析初始值，在浏览器端用 `selectors.ts` 即时计算可见列表，并通过防抖后的 `router.replace(..., { scroll: false })` 同步到 URL 查询参数（默认项不写入 URL，保持 `/` 干净）。
+  - 每个状态筛选旁的数字始终基于**全部待办**；同时 `GET /api/todos?filter=...&priority=...&q=...` 支持在数据库侧用参数化 SQL（`ILIKE ... ESCAPE '\'`）筛选，方便客户端或外部脚本按需调用。
+- **位置**：`src/app/page.tsx`、`src/features/todos/TodoApp.tsx`、`src/features/todos/selectors.ts`、`src/app/api/todos/route.ts`。
 
 ## D-007 不在服务器确认前修改界面
 
@@ -103,8 +105,18 @@
 | 待办已不存在 | PATCH / DELETE 返回 404，前端显示错误；刷新页面后它不再出现。 |
 | 网络超时或响应丢失，但服务器其实已经写入 | 没有自动重试，也没有幂等键（见 D-007）；用户刷新后可能看到已经成功的条目。需要绝对避免重复时，再引入幂等键。 |
 
-## D-011 表结构的演进方式
+## D-011 表结构的演进方式（已升级为版本化增量迁移）
 
-- **当前**：只需要 `db/schema.sql`，其中用 `CREATE TABLE IF NOT EXISTS`、`CREATE INDEX IF NOT EXISTS`，可重复执行；`npm run db:migrate` 就是重新执行它。第一版不改已有列的数据类型。
-- **以后**：给已有表加字段时，不要只改 `CREATE TABLE IF NOT EXISTS`（对已经存在的表不生效），要追加可重复执行的 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS ...`；如果要删列、改列名或改约束，先备份数据并引入按顺序记录的迁移文件。目前没有使用 Prisma、Drizzle 等 ORM 或迁移工具，是为了让 SQL 本身看得见、少一层概念。
-- **没有选**：现在就引入 ORM（会多出生成步骤、schema DSL 和迁移概念，对第一版三条 SQL 不划算）。
+- **背景**：从第一版单表演进到新增 `priority` / `due_date` 列时，只靠 `CREATE TABLE IF NOT EXISTS` 无法更新已有旧表。
+- **决定**：引入 `db/migrations/` 目录按文件名顺序存放增量 SQL（`001_initial_todos.sql`、`002_add_priority_and_due_date.sql`…），并在数据库建 `schema_migrations` 表记录已执行版本。`scripts/db.mjs` 在每个未执行迁移外单独包一层 `BEGIN / COMMIT / ROLLBACK` 事务；重复执行 `npm run db:migrate` 会自动跳过已应用版本。原 `db/schema.sql` 保留作初始快照参考。
+- **没有选**：引入 Prisma / Drizzle 等重型迁移工具（保持 SQL 与事务机制透明可见）。
+- **位置**：`db/migrations/`、`scripts/db.mjs`。
+
+## D-012 优先级与截止日期的数据建模与校验
+
+- **背景**：日历日期（如“2026-12-25 截止”）不是带时区的绝对时刻；若用 `pg` 默认解析 `DATE` 成 JS `Date` 再调用 `.toISOString()`，在东八区会出现“日期少一天”的经典时区 Bug。
+- **决定**：
+  - `priority` 使用 `TEXT NOT NULL DEFAULT 'medium'` + `CHECK (priority IN ('low', 'medium', 'high'))`，老数据自动获得默认值。
+  - `due_date` 使用 PostgreSQL `DATE`（可为空），查询时统一用 `TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date` 输出纯日历字符串；应用层用 `Date.UTC` 反向核对年月日，拦截 `"2026-02-29"` 等无效日历日期并返回 `400`；`PATCH` 传 `dueDate: null` 或空字符串即可清除截止日期。
+  - 是否逾期由 `page.tsx` 在服务端生成 `todayIso`（`YYYY-MM-DD`）下发，客户端纯函数 `isTodoOverdue` 只对「未完成且 `dueDate < todayIso`」标红，避免水合不一致。
+- **位置**：`db/migrations/002_add_priority_and_due_date.sql`、`src/features/todos/validation.ts`、`src/features/todos/todoRepository.ts`、`src/features/todos/selectors.ts`。

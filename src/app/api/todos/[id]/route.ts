@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /*
- * PATCH 的请求体可能是 { title }、{ completed }，或者两者同时存在。
+ * PATCH 的请求体可以包含 title、completed、priority、dueDate 中的任意一项或多项。
  * 成功返回 200 和 { todo: {...} }；待办不存在则返回 404。
  *
  * 第二个参数 ctx 的类型中 params 是一个 Promise（Next.js 16 的约定），

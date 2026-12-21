@@ -349,6 +349,138 @@ button {
   margin: 10px 4px 0;
 }
 
+/* —— 新增与编辑共用的优先级 / 截止日期控件 —— */
+
+.composer-options,
+.todo-edit-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin-top: 12px;
+}
+
+.composer-option-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.option-label {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.priority-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-soft);
+  border-radius: 11px;
+  background: var(--surface-soft);
+}
+
+.priority-option {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.priority-option:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.priority-option.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(55, 40, 20, 0.12);
+}
+
+.priority-option.is-high.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.priority-option.is-low.is-active {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.date-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.date-input-wrap:focus-within {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+
+.date-input-icon {
+  flex-shrink: 0;
+  color: var(--ink-faint);
+}
+
+.date-input {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.date-input:focus-visible {
+  outline: none;
+}
+
+.date-clear,
+.search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.date-clear:hover:not(:disabled),
+.search-clear:hover:not(:disabled) {
+  background: rgba(70, 55, 32, 0.1);
+  color: var(--ink);
+}
+
 .composer-hint,
 .composer-error {
   margin: 0;
@@ -526,6 +658,116 @@ button {
   line-height: 1.5;
 }
 
+/* —— 搜索框与优先级筛选栏 —— */
+
+.todo-search-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 0 24px 14px;
+}
+
+.search-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.search-field:focus-within {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(176, 69, 32, 0.12);
+}
+
+.search-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--ink-faint);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.search-input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+.search-input:focus-visible {
+  outline: none;
+}
+
+/* 隐藏浏览器自带的搜索清除小叉，统一使用我们自定义的无障碍按钮 */
+.search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.priority-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.priority-chip {
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.priority-chip:hover {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.priority-chip.is-active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fffdf8;
+}
+
+.priority-chip.is-high.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fffaf3;
+}
+
+.priority-chip.is-low.is-active {
+  border-color: var(--success);
+  background: var(--success);
+  color: #fffdf8;
+}
+
 /* —— 待办列表与单条待办 —— */
 
 .todo-list {
@@ -644,13 +886,71 @@ button {
   }
 }
 
-.todo-title {
+.todo-content {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   flex: 1;
   min-width: 0;
+}
+
+.todo-title {
   color: var(--ink);
   font-size: 1rem;
-  line-height: 1.6;
+  line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.todo-meta-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.priority-badge,
+.due-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.priority-badge.is-high {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.priority-badge.is-medium {
+  background: rgba(65, 54, 36, 0.07);
+  color: var(--ink-muted);
+}
+
+.priority-badge.is-low {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.due-badge {
+  background: var(--surface-soft);
+  border: 1px solid var(--line-soft);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.due-badge.is-overdue {
+  background: var(--danger-soft);
+  border-color: rgba(164, 54, 42, 0.25);
+  color: var(--danger);
+}
+
+.todo-empty-reset {
+  margin-top: 6px;
 }
 
 .todo-item.is-completed .todo-title {
@@ -1089,6 +1389,10 @@ button {
 
   .todo-toolbar {
     padding: 14px 14px 10px;
+  }
+
+  .todo-search-bar {
+    padding: 0 14px 12px;
   }
 
   .todo-list {

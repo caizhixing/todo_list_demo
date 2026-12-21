@@ -1,32 +1,52 @@
 "use client";
 
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { CheckIcon, PencilIcon, TrashIcon } from "./icons";
+import { CalendarIcon, CheckIcon, CloseIcon, PencilIcon, TrashIcon } from "./icons";
+import { isTodoOverdue } from "./selectors";
 import { getTodoErrorMessage } from "./todoApi";
-import type { Todo } from "./types";
-import { TODO_TITLE_MAX_LENGTH, validateTodoTitle } from "./validation";
+import type { Todo, TodoPatch, TodoPriority } from "./types";
+import { TODO_TITLE_MAX_LENGTH, validateDueDate, validateTodoTitle } from "./validation";
 
 /*
  * TodoItem（单条待办）有三种显示状态，同一时间只显示其中一种：
- *   1. 正常行：复选框 + 标题 + 「编辑 / 删除」按钮；
- *   2. 编辑状态：把标题变成输入框，按 Enter 保存、按 Esc 取消；
+ *   1. 正常行：复选框 + 标题 + 优先级/截止日期标签 + 「编辑 / 删除」按钮；
+ *   2. 编辑状态：同时可修改标题、优先级、截止日期（Enter 保存、Esc 取消）；
  *   3. 确认删除：先问「确定吗？」，而不是点一下垃圾桶就立刻删掉。
- *
- * 复选框和按钮的等待状态由父组件传入的 isPending 控制，避免同一条待办被重复提交。
- * onToggle / onRename / onDelete 都是在成功后更新父组件的列表，失败时抛错，由这里负责显示错误。
  */
 
 type TodoItemProps = {
   todo: Todo;
+  todayIso: string;
   isPending: boolean;
   onToggle: (id: number, completed: boolean) => Promise<void>;
-  onRename: (id: number, title: string) => Promise<void>;
+  onUpdate: (id: number, patch: TodoPatch) => Promise<void>;
   onDelete: (id: number) => Promise<void>;
 };
 
-export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: TodoItemProps) {
+const PRIORITY_LABELS: Record<TodoPriority, string> = {
+  high: "高优先",
+  medium: "中优先",
+  low: "低优先",
+};
+
+const PRIORITY_OPTIONS: readonly { value: TodoPriority; label: string }[] = [
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+];
+
+export function TodoItem({
+  todo,
+  todayIso,
+  isPending,
+  onToggle,
+  onUpdate,
+  onDelete,
+}: TodoItemProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(todo.title);
+  const [draftPriority, setDraftPriority] = useState<TodoPriority>(todo.priority);
+  const [draftDueDate, setDraftDueDate] = useState(todo.dueDate ?? "");
   const [editError, setEditError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
@@ -34,6 +54,7 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
 
   const editErrorId = `edit-error-${todo.id}`;
   const editHintId = `edit-hint-${todo.id}`;
+  const overdue = isTodoOverdue(todo, todayIso);
 
   async function handleToggle() {
     if (isPending) {
@@ -51,6 +72,8 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
 
   function startEditing() {
     setDraftTitle(todo.title);
+    setDraftPriority(todo.priority);
+    setDraftDueDate(todo.dueDate ?? "");
     setEditError(null);
     setActionError(null);
     setIsConfirmingDelete(false);
@@ -59,6 +82,8 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
 
   function cancelEditing() {
     setDraftTitle(todo.title);
+    setDraftPriority(todo.priority);
+    setDraftDueDate(todo.dueDate ?? "");
     setEditError(null);
     setIsEditing(false);
   }
@@ -70,16 +95,37 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
       return;
     }
 
-    const validation = validateTodoTitle(draftTitle);
+    const titleValidation = validateTodoTitle(draftTitle);
 
-    if (!validation.ok) {
-      setEditError(validation.error);
+    if (!titleValidation.ok) {
+      setEditError(titleValidation.error);
       editInputRef.current?.focus();
       return;
     }
 
-    // 没有真正改动时直接退出编辑，不浪费一次网络请求。
-    if (validation.title === todo.title) {
+    const dueDateValidation = validateDueDate(draftDueDate);
+
+    if (!dueDateValidation.ok) {
+      setEditError(dueDateValidation.error);
+      return;
+    }
+
+    // 只把真正改动的字段放进 PATCH，避免无效请求和多余覆盖。
+    const patch: TodoPatch = {};
+
+    if (titleValidation.title !== todo.title) {
+      patch.title = titleValidation.title;
+    }
+
+    if (draftPriority !== todo.priority) {
+      patch.priority = draftPriority;
+    }
+
+    if (dueDateValidation.dueDate !== todo.dueDate) {
+      patch.dueDate = dueDateValidation.dueDate;
+    }
+
+    if (Object.keys(patch).length === 0) {
       cancelEditing();
       return;
     }
@@ -87,10 +133,9 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
     setEditError(null);
 
     try {
-      await onRename(todo.id, validation.title);
+      await onUpdate(todo.id, patch);
       setIsEditing(false);
     } catch (error) {
-      // 保存失败时保持编辑状态，用户改过的文字还在，可以直接重试。
       setEditError(getTodoErrorMessage(error));
     }
   }
@@ -110,10 +155,8 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
     setActionError(null);
 
     try {
-      // 删除成功时父组件会把这一条从列表中移除，本组件随即卸载。
       await onDelete(todo.id);
     } catch (error) {
-      // 删除失败就回到普通行，并在行下面说明失败原因。
       setActionError(getTodoErrorMessage(error));
       setIsConfirmingDelete(false);
     }
@@ -121,7 +164,6 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
 
   const itemClassName = `todo-item${todo.completed ? " is-completed" : ""}${isPending ? " is-pending" : ""}`;
 
-  // 提交过程中不显示勾或空的框，而是在框里显示转圈，告诉用户「正在保存」。
   const checkBoxClassName = `todo-check-box${
     isPending ? " is-loading" : todo.completed ? " is-checked" : ""
   }`;
@@ -134,10 +176,6 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
             <label htmlFor={`edit-input-${todo.id}`} className="sr-only">
               修改待办内容
             </label>
-            {/*
-              autoFocus：这个输入框是用户点击「编辑」后才出现在页面上的，
-              自动获得焦点可以让用户直接打字，不用再点一次。
-            */}
             <input
               ref={editInputRef}
               id={`edit-input-${todo.id}`}
@@ -159,7 +197,11 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
               aria-describedby={editError === null ? editHintId : editErrorId}
             />
             <div className="todo-edit-actions">
-              <button type="submit" className="button button-primary button-small" disabled={isPending}>
+              <button
+                type="submit"
+                className="button button-primary button-small"
+                disabled={isPending}
+              >
                 {isPending ? "保存中…" : "保存"}
               </button>
               <button
@@ -172,6 +214,65 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
               </button>
             </div>
           </div>
+
+          <div className="todo-edit-options">
+            <div className="composer-option-group" role="group" aria-label="修改优先级">
+              <span className="option-label">优先级</span>
+              <div className="priority-picker">
+                {PRIORITY_OPTIONS.map((option) => {
+                  const isActive = draftPriority === option.value;
+
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={`priority-option is-${option.value}${isActive ? " is-active" : ""}`}
+                      aria-pressed={isActive}
+                      disabled={isPending}
+                      onClick={() => setDraftPriority(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="composer-option-group">
+              <label htmlFor={`edit-due-date-${todo.id}`} className="option-label">
+                截止日期
+              </label>
+              <span className="date-input-wrap">
+                <CalendarIcon width={14} height={14} className="date-input-icon" />
+                <input
+                  id={`edit-due-date-${todo.id}`}
+                  type="date"
+                  className="date-input"
+                  value={draftDueDate}
+                  disabled={isPending}
+                  onChange={(event) => {
+                    setDraftDueDate(event.target.value);
+                    if (editError !== null) {
+                      setEditError(null);
+                    }
+                  }}
+                />
+                {draftDueDate.length > 0 ? (
+                  <button
+                    type="button"
+                    className="date-clear"
+                    disabled={isPending}
+                    onClick={() => setDraftDueDate("")}
+                    aria-label="清除截止日期"
+                    title="清除截止日期"
+                  >
+                    <CloseIcon width={13} height={13} />
+                  </button>
+                ) : null}
+              </span>
+            </div>
+          </div>
+
           {editError === null ? (
             <p id={editHintId} className="todo-edit-hint">
               Enter 保存 · Esc 取消 · 最多 {TODO_TITLE_MAX_LENGTH} 个字
@@ -183,11 +284,6 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
           )}
         </form>
       ) : isConfirmingDelete ? (
-        /*
-          role="group" + aria-label 让读屏软件把这组内容念成「确认删除『…』」的一个小组。
-          「保留」按钮带有 autoFocus：原来的垃圾桶按钮已经被替换掉了，把焦点放到更安全的
-          「保留」上，键盘用户就不需要重新寻找位置，也不会误按到 Enter 直接删除。
-        */
         <div className="todo-confirm" role="group" aria-label={`确认删除「${todo.title}」`}>
           <p className="todo-confirm-text">
             确定删除这条待办？
@@ -216,11 +312,6 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
         </div>
       ) : (
         <div className="todo-row">
-          {/*
-            外观是自定义的圆角方框，底层仍然是浏览器原生的 <input type="checkbox">。
-            这样空格键勾选、读屏软件朗读「复选框 / 已选中」等能力都是浏览器自带的；
-            真正的复选框被透明地盖在最上面负责接收点击和键盘事件，下面的方框只负责好看。
-          */}
           <label className="todo-check">
             <input
               type="checkbox"
@@ -234,11 +325,28 @@ export function TodoItem({ todo, isPending, onToggle, onRename, onDelete }: Todo
               }
             />
             <span className={checkBoxClassName} aria-hidden="true">
-              {isPending ? <span className="spinner" /> : todo.completed ? <CheckIcon width={16} height={16} /> : null}
+              {isPending ? (
+                <span className="spinner" />
+              ) : todo.completed ? (
+                <CheckIcon width={16} height={16} />
+              ) : null}
             </span>
           </label>
 
-          <span className="todo-title">{todo.title}</span>
+          <div className="todo-content">
+            <span className="todo-title">{todo.title}</span>
+            <div className="todo-meta-badges">
+              <span className={`priority-badge is-${todo.priority}`}>
+                {PRIORITY_LABELS[todo.priority]}
+              </span>
+              {todo.dueDate !== null ? (
+                <span className={`due-badge${overdue ? " is-overdue" : ""}`}>
+                  <CalendarIcon width={12} height={12} />
+                  {overdue ? `已逾期 · ${todo.dueDate}` : `截止 ${todo.dueDate}`}
+                </span>
+              ) : null}
+            </div>
+          </div>
 
           <div className="todo-actions">
             <button
