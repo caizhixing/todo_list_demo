@@ -16,7 +16,8 @@
 | [TypeScript 语法快速入门](./typescript-syntax-quick-start.md) | TS 静态类型语法（第 1–10 节）与纯 Node.js API / ESM / 事件循环速查（第 11 节） | 写代码碰到类型报错、记不清工具类型或 Node 内置模块用法时 |
 | [从 Kotlin/Android 到全栈：代码导读](./android-fullstack-guide.md) | Android → 全栈架构心智映射、单条链路拆解、React/Next.js/HTTP/SQL 概念对照与自测 | 从架构视角回顾“浏览器 ↔ Node.js ↔ PostgreSQL”全链路与边界时 |
 | [Node.js 源码阅读指南](./nodejs-learning-guide.md) | 按 3 条执行路径精读源码，聚焦 `src/lib/db.ts`、`scripts/db.mjs` 及 3 个上手小练习 | 快速串读 Node 端代码、做 PowerShell 接口验证练习时 |
-| [README](../README.md) / [DECISIONS](../DECISIONS.md) | 启动命令、API 契约、业务取舍（D-001–D-011） | 改产品行为或查接口契约前先核对 |
+| [路线 A / B / C 实战入门指南](./abc-practice-guide.md) | 围绕迁移/URL 状态/单测（A）、多表 JOIN/事务/AbortController（B）、多用户认证/防越权（C）的源码导读、动手实验与毕业题 | 按 A → B → C 逐个吃透进阶全栈实现与动手练手时 |
+| [README](../README.md) / [DECISIONS](../DECISIONS.md) | 启动命令、API 契约、业务取舍（D-001–D-016） | 改产品行为或查接口契约前先核对 |
 
 ## 2. 快速查找路由
 
@@ -25,6 +26,7 @@
 - **想回顾一次 `POST /api/todos` 的 10 步调用栈** → [Android 到全栈导读 §6.2](./android-fullstack-guide.md#62-跟着一条新建待办走完全程)
 - **想看纯 Node.js 脚本与连接池实现** → [Node.js 源码阅读指南 §4](./nodejs-learning-guide.md#4-第二遍想专攻-nodejs就读这两个文件)
 - **想查某个现象应该先看终端、Network 还是数据库** → [Android 到全栈导读 §6.5](./android-fullstack-guide.md#65-把故障定位到正确的一层)
+- **想顺着 A / B / C 三个演进提交逐个学迁移、JOIN、事务、防越权** → [路线 A / B / C 实战入门指南](./abc-practice-guide.md)
 
 ## 3. 全栈进阶实战清单
 

@@ -166,7 +166,7 @@ DECISIONS.md                  需求没写明时所做的业务取舍
 docs/                         学习文档总目录与各专题指南（入口见 docs/README.md）
 ```
 
-第一次打开项目或继续系统学习，先看[学习文档总目录](docs/README.md)；只想先认清根目录配置文件，直接看[项目文件导览](docs/project-files-guide.md)。
+第一次打开项目或继续系统学习，先看[学习文档总目录](docs/README.md)；想顺着 **路线 A / B / C** 的真实功能实现逐个进阶，直接看[路线 A / B / C 实战入门指南](docs/abc-practice-guide.md)。
 
 ## 一次操作是怎样走完的
 
